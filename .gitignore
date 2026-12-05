@@ -1,17 +1,9 @@
-# Keys for local runs (--env-file local.env): never committed.
-.env
+# Local files: the kit builds what git tracks plus the untracked files git does not ignore, so keep these out.
+# Keys for local runs (--env-file) stay out of git and out of the build.
 *.env
-
-# Output of local dev-set runs (eval/run.py).
-/runs/
-
-# Python and uv.
-__pycache__/
-*.py[cod]
 .venv/
-
-# Node.js (sample_submissions/node-protocol, sample_submissions/pi-opus).
+__pycache__/
+*.pyc
+runs/
 node_modules/
-
-# uv lockfile (uv run creates one in this clone).
-uv.lock
+.env

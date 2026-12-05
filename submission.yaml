@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Local runs only: add these lines to the env file you pass with --env-file (for example local.env in the
-# competition repository's root), never to this entry's repository.
-# The key the gate in host/Caddyfile checks.
-MODEL_API_KEY=
+name: takeoff-verified
+model_api: google-cloud/claude-opus-5-5
+install: >-
+  npm ci --prefix {src} --no-fund --no-audit
+  && uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
