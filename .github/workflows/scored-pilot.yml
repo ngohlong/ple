@@ -111,7 +111,7 @@ jobs:
               raise SystemExit("Evaluation produced no results file")
           data = json.loads(path.read_text())
           summary = {key:data[key] for key in ("model","score","complete","date")}
-          summary["tasks"] = [{k:v for k,v in row.items() if k in ("id","score","reward","duration_sec","input_tokens","output_tokens","cache_tokens","measured")} for row in data["tasks"]]
+          summary["tasks"] = [{k:v for k,v in row.items() if k in ("id","score","reward","seconds","tokens","measured","kind")} for row in data["tasks"]]
           pathlib.Path("score.json").write_text(json.dumps(summary,indent=2))
           print(json.dumps(summary,indent=2))
           PY
