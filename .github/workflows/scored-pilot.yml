@@ -1,0 +1,122 @@
+name: PLE scored pilot
+on:
+  push:
+    branches: [ple-runner, ple-scored-pilot]
+permissions:
+  contents: read
+
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify benchmark and model configuration
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HAS_MODEL_URL: ${{ (secrets.MODEL_PROXY_URL != '' || vars.MODEL_PROXY_URL != '') && 'yes' || 'no' }}
+          HAS_MODEL_KEY: ${{ secrets.MODEL_PROXY_KEY != '' && 'yes' || 'no' }}
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+          missing = []
+          token = os.getenv("HF_TOKEN")
+          if token:
+              url = "https://huggingface.co/datasets/google/physical-engineerings-last-exam/resolve/b3857a3fea39a695e18f845d4a88f29442e96e75/tasks/data-hall-device-takeoff/task.toml"
+              request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token}, method="HEAD")
+              # Do not forward credentials across origins. A signed redirect already proves access.
+              class LocalRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, req, fp, code, msg, headers, newurl):
+                      from urllib.parse import urlsplit
+                      if urlsplit(newurl).netloc != "huggingface.co":
+                          return None
+                      return super().redirect_request(req, fp, code, msg, headers, newurl)
+              try:
+                  with urllib.request.build_opener(LocalRedirect()).open(request, timeout=25):
+                      pass
+              except urllib.error.HTTPError as exc:
+                  if exc.code not in (301, 302, 303, 307, 308):
+                      missing.append(f"Dataset access check returned HTTP {exc.code}")
+              except OSError:
+                  missing.append("Dataset endpoint was unreachable")
+          else:
+              missing.append("HF_TOKEN")
+          for flag, name in [("HAS_MODEL_URL","MODEL_PROXY_URL"), ("HAS_MODEL_KEY","MODEL_PROXY_KEY")]:
+              if os.environ[flag] != "yes":
+                  missing.append(name)
+          if missing:
+              print("Evaluation prerequisites missing or inaccessible: " + ", ".join(missing))
+              sys.exit(1)
+          print("Dataset access and model proxy configuration verified.")
+          PY
+  score:
+    needs: access
+    if: github.ref_name == 'ple-scored-pilot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        arm: [baseline, verified]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2
+          path: kit-src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1ca25f639f4727a8a204d92454a7bb27a2850fb5
+          path: entry
+          persist-credentials: false
+      - name: Prepare original control
+        if: matrix.arm == 'baseline'
+        uses: actions/checkout@v4
+        with:
+          repository: physical-engineerings-last-exam/submission-template
+          ref: 22c26a93a9e4974b16e4351faab0e860ff9fb24f
+          path: starter
+          persist-credentials: false
+      - name: Copy control source into a clean entry
+        if: matrix.arm == 'baseline'
+        run: |
+          mkdir control
+          cp starter/{serve.py,harness.py,taskbridge.py,task-tools.ts,package.json,package-lock.json,requirements.txt,submission.yaml,LICENSE} control/
+          git -C control init -q
+          git -C control add .
+          git -C control -c user.name="PLE runner" -c user.email="runner@localhost" commit -qm 'Prepare unmodified starter control'
+      - uses: astral-sh/setup-uv@v6
+      - name: Score device takeoff with the official grader
+        working-directory: kit-src
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_PROXY_URL: ${{ secrets.MODEL_PROXY_URL || vars.MODEL_PROXY_URL }}
+          MODEL_PROXY_KEY: ${{ secrets.MODEL_PROXY_KEY }}
+          ARM: ${{ matrix.arm }}
+        run: |
+          uv tool install harbor==0.20.0 --with websockets
+          entry=../entry
+          if [[ "$ARM" == baseline ]]; then entry=../control; fi
+          uv run python eval/run.py "$entry" --tasks data-hall-device-takeoff --trials 1 --attempts 1 --out "$RUNNER_TEMP/ple-result" > "$RUNNER_TEMP/ple-eval.log" 2>&1
+      - name: Record score and utilization
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ple-result/results.json"
+          if not path.is_file():
+              raise SystemExit("Evaluation produced no results file")
+          data = json.loads(path.read_text())
+          summary = {key:data[key] for key in ("model","score","complete","date")}
+          summary["tasks"] = [{k:v for k,v in row.items() if k in ("id","score","reward","duration_sec","input_tokens","output_tokens","cache_tokens","measured")} for row in data["tasks"]]
+          pathlib.Path("score.json").write_text(json.dumps(summary,indent=2))
+          print(json.dumps(summary,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('score.json') != ''
+        with:
+          name: takeoff-${{ matrix.arm }}-score
+          path: score.json
