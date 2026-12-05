@@ -1,0 +1,38 @@
+name: Validate PLE entry
+on:
+  push:
+    branches: [ple-entry]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the entry
+        uses: actions/checkout@v4
+        with:
+          path: entry
+          persist-credentials: false
+      - name: Check out the matching evaluation kit
+        uses: actions/checkout@v4
+        with:
+          repository: ngohlong/ple
+          ref: 5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2
+          path: kit-src
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+      - name: Test independent count and reconciliation
+        working-directory: entry
+        run: |
+          uv run --no-project --python 3.12 python -m unittest discover -s tests
+          PYTHONPATH=. uv run --no-project --python 3.12 --with pymupdf --with openpyxl python tests/pilot.py
+      - name: Validate and build with the official kit
+        working-directory: kit-src
+        run: |
+          uv run python -m kit validate ../entry
+          uv run python -m kit build ../entry
