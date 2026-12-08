@@ -24,7 +24,10 @@ to its primary plan view only. For an unreadable drawing, omit the uncertain row
 """
 
 MAIN_NOTE = """For this device takeoff, create the requested engineering deliverables first.
-In {scratch}, also save three small UTF-8 CSVs for checking:
+After writing a real deliverable at the location required by the task, record its absolute
+path as one line in {scratch}/delivery.path. If an archive is requested, record the final
+archive itself. Write revisions to a temporary sibling, verify them, then atomically
+replace the previous deliverable. In {scratch}, also save three small UTF-8 CSVs for checking:
 evidence.csv (item,instance,sheet,location) with a stable physical ID and traceable drawing
 location per device, catalog.csv (item,unit_price) from the independent applicable price list,
 and bom.csv (item,quantity,unit_price,extended) from REOPENING the packaged output.
@@ -35,6 +38,32 @@ files, address supported discrepancies, and regenerate the exports after any rev
 Keep these scratch files outside the deliverables. Confirm the required final archive
 opens and contains the named deliverables. Return the paths and any unresolved findings.
 """
+
+
+CHECK_DELIVERY = """from pathlib import Path
+from zipfile import ZipFile
+import sys
+receipt = Path("delivery.path")
+if not receipt.is_file():
+    sys.exit("No delivery.path. Locate the requested output and save its absolute path.")
+path = Path(receipt.read_text().strip())
+if not path.is_absolute() or not path.is_file() or path.stat().st_size == 0:
+    sys.exit(f"Missing or empty deliverable: {path}")
+if path.suffix.lower() == ".zip":
+    with ZipFile(path) as archive:
+        if not any(not member.is_dir() and member.file_size for member in archive.infolist()):
+            sys.exit(f"No nonempty member in {path}")
+        if archive.testzip() is not None:
+            sys.exit(f"Damaged member in {path}")
+print(path)
+"""
+
+FIRST_PASS = """Make an early, usable delivery before extended drawing analysis. Read
+the task and identify the exact output location, required formats, and contents.
+Use a small set of verified source observations to create the actual requested files.
+Clearly mark unfinished quantities as unknown. Save and reopen the package now,
+record its path in {scratch}/delivery.path, and end this pass. A later pass will
+extend the same files. Do not spend this pass running a full-plan census."""
 
 
 async def audit(session, scratch, commands):
@@ -73,11 +102,29 @@ async def solve(session):
             session.final_message = ""
 
     main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
+    delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
+    remaining = session.time_left()
+    checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
+    if checkpoint_budget >= 30:
+        try:
+            async with asyncio.timeout(checkpoint_budget):
+                await pi_starter.solve(session, note=main_note + "\n" + FIRST_PASS.format(scratch=scratch))
+        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+            await session.log(f"Early delivery pass ended ({type(exc).__name__})")
+        finally:
+            session.final_message = ""
+        problems = await audit(session, scratch, [delivery_check])
+        if problems:
+            await session.log("Early delivery check: " + " ".join(problems))
+            main_note += "\nFirst recover the missing package: " + " ".join(problems)
+        else:
+            await session.log("Early delivery file verified")
+            main_note += "\nReopen the early delivery and complete it from the sources."
     summary = await pi_starter.solve(session, note=main_note, reserve=600)
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
-    commands = ["python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
+    commands = [delivery_check, "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
     if count is not None:
         commands.append("python3 coverage_check.py coverage.csv evidence.csv")
     findings = await audit(session, scratch, commands)
@@ -88,7 +135,7 @@ async def solve(session):
     if session.time_left() is not None and session.time_left() < 60:
         return summary + "\nAudit still needs review: " + "\n".join(findings)
 
-    repair = (session.instruction + "\n\nA first pass saved deliverables. Inspect those files. "
+    repair = (session.instruction + "\n\nInspect the required output location. If a deliverable is missing, create it first. "
               "The checks below indicate disagreements, which may include label or scope differences. "
               "Return to the cited drawings before changing a quantity. Repair only errors the source "
               "supports, refresh the archived deliverable and CSV exports, rerun the applicable checks "
