@@ -39,7 +39,15 @@ Save it to {scratch}/grid_bays.csv (sheet,grid_bay). Derive it from the source d
 independently of the output rows. Register plans, enlarged views and architectural overlays
 using shared grid intersections before deduplicating symbols or assigning conditions.
 Keep equipment IDs separate from structural bays. Check keyed notes, underfloor plans,
-schedules and addenda before assigning zero to a mark. For each occupied mark and
+schedules and addenda before assigning zero to a mark. Track keyed requirements separately
+from visible symbols. For each "one per ..." instruction, identify the controlling sheet
+and count its hosts using labeled plan crops and a schedule or equipment list when available.
+When the task requests takeoff.csv and keyed requirements apply, save {scratch}/keynotes.csv
+(header: type_mark,source,verified_minimum). Record a lower bound supported by the cited
+note and host evidence; leave it blank if unresolved. Do not infer absence from a failed
+raster extraction. Preserve verified quantities while resolving their structural bays.
+Read branch assignments for each mark directly from the governing schedule before selecting
+a condition or box assembly. For each occupied mark and
 condition, verify the complete component set against the project assembly schedule and
 catalog, including accessories. Record unresolved evidence explicitly. Run the provided audit_takeoff.py with those three
 files, address supported discrepancies, and regenerate the exports after any revision.
@@ -93,6 +101,46 @@ with ZipFile(path) as archive:
             if invalid:
                 sys.exit(f"{len(invalid)} unverified sheet/bay pairs: {sorted(invalid)[:12]}. "
                          "Recheck the sheet axes and device positions in the drawings.")
+"""
+
+CHECK_KEYNOTES = r"""import csv
+from io import TextIOWrapper
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+
+ledger = Path("keynotes.csv")
+if not ledger.exists():
+    sys.exit(0)
+package = Path(Path("delivery.path").read_text().strip())
+if package.suffix.lower() != ".zip":
+    sys.exit(0)
+with ZipFile(package) as archive:
+    for member in archive.namelist():
+        if Path(member).name.lower() != "takeoff.csv":
+            continue
+        with archive.open(member) as raw:
+            rows = csv.DictReader(TextIOWrapper(raw, encoding="utf-8-sig"))
+            if not {"type_mark", "quantity"}.issubset(rows.fieldnames or []):
+                continue
+            totals = {}
+            for row in rows:
+                mark = row["type_mark"].strip()
+                totals[mark] = totals.get(mark, 0) + int(row["quantity"])
+        issues = []
+        with ledger.open(encoding="utf-8-sig", newline="") as src:
+            for row in csv.DictReader(src):
+                mark = row["type_mark"].strip()
+                minimum = row["verified_minimum"].strip()
+                source = row["source"].strip()
+                if not minimum:
+                    issues.append(f"{mark}: resolve the host count from {source} or disclose uncertainty")
+                elif not source or int(minimum) < 0:
+                    issues.append(f"{mark}: invalid or unsourced lower bound")
+                elif totals.get(mark, 0) < int(minimum):
+                    issues.append(f"{mark}: delivered {totals.get(mark, 0)}, source {source} supports at least {minimum}")
+        if issues:
+            sys.exit("\n".join(issues[:20]))
 """
 
 FIRST_PASS = """Make an early, usable delivery before extended drawing analysis. Read
@@ -161,7 +209,8 @@ async def solve(session):
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
-    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_GRID), "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
+    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_GRID),
+                "python3 -c " + shlex.quote(CHECK_KEYNOTES), "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
     if count is not None:
         commands.append("python3 coverage_check.py coverage.csv evidence.csv")
     findings = await audit(session, scratch, commands)
