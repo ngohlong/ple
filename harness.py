@@ -33,7 +33,15 @@ location per device, catalog.csv (item,unit_price) from the independent applicab
 and bom.csv (item,quantity,unit_price,extended) from REOPENING the packaged output.
 Use primary plan sheet IDs and catalog codes consistently. Normalize prices to matching
 units and scope; keep tax, allowances and labor separate. Read legends and resolve
-overlapping views before counting. Run the provided audit_takeoff.py with those three
+overlapping views before counting. Where a structural bay is required, derive a per-sheet
+list of valid bays from the labeled drawing axes and the task's naming convention.
+Save it to {scratch}/grid_bays.csv (sheet,grid_bay). Derive it from the source drawing
+independently of the output rows. Register plans, enlarged views and architectural overlays
+using shared grid intersections before deduplicating symbols or assigning conditions.
+Keep equipment IDs separate from structural bays. Check keyed notes, underfloor plans,
+schedules and addenda before assigning zero to a mark. For each occupied mark and
+condition, verify the complete component set against the project assembly schedule and
+catalog, including accessories. Record unresolved evidence explicitly. Run the provided audit_takeoff.py with those three
 files, address supported discrepancies, and regenerate the exports after any revision.
 Keep these scratch files outside the deliverables. Confirm the required final archive
 opens and contains the named deliverables. Return the paths and any unresolved findings.
@@ -56,6 +64,35 @@ if path.suffix.lower() == ".zip":
         if archive.testzip() is not None:
             sys.exit(f"Damaged member in {path}")
 print(path)
+"""
+
+CHECK_GRID = """import csv
+from io import TextIOWrapper
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+
+path = Path(Path("delivery.path").read_text().strip())
+if path.suffix.lower() != ".zip":
+    sys.exit(0)
+with ZipFile(path) as archive:
+    for member in archive.namelist():
+        if Path(member).name.lower() != "locations.csv":
+            continue
+        with archive.open(member) as raw:
+            rows = csv.DictReader(TextIOWrapper(raw, encoding="utf-8-sig"))
+            if not {"sheet", "grid_bay"}.issubset(rows.fieldnames or []):
+                continue
+            with open("grid_bays.csv", encoding="utf-8-sig", newline="") as source:
+                bays = {(r["sheet"].strip(), r["grid_bay"].strip()) for r in csv.DictReader(source)}
+            invalid = set()
+            for row in rows:
+                key = (row["sheet"].strip(), row["grid_bay"].strip())
+                if not all(key) or key not in bays:
+                    invalid.add(key)
+            if invalid:
+                sys.exit(f"{len(invalid)} unverified sheet/bay pairs: {sorted(invalid)[:12]}. "
+                         "Recheck the sheet axes and device positions in the drawings.")
 """
 
 FIRST_PASS = """Make an early, usable delivery before extended drawing analysis. Read
@@ -124,7 +161,7 @@ async def solve(session):
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
-    commands = [delivery_check, "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
+    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_GRID), "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
     if count is not None:
         commands.append("python3 coverage_check.py coverage.csv evidence.csv")
     findings = await audit(session, scratch, commands)
