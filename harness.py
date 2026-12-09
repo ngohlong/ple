@@ -191,12 +191,55 @@ with ZipFile(package) as archive:
             sys.exit("\n".join(issues[:20]))
 """
 
-FIRST_PASS = """Make an early, usable delivery before extended drawing analysis. Read
-the task and identify the exact output location, required formats, and contents.
-Use a small set of verified source observations to create the actual requested files.
-Clearly mark unfinished quantities as unknown. Save and reopen the package now,
-record its path in {scratch}/delivery.path, and end this pass. A later pass will
-extend the same files. Do not spend this pass running a full-plan census."""
+PACKAGE_CHECKPOINT = """from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import ZipFile, ZIP_DEFLATED
+import os
+import sys
+
+root = Path(__file__).resolve().parent
+receipt = root / "delivery.path"
+if not receipt.is_file():
+    sys.exit("Record the task's absolute delivery path first.")
+target = Path(receipt.read_text().strip())
+if not target.is_absolute():
+    sys.exit("Delivery path must be absolute.")
+if target.exists() or target.suffix.lower() != ".zip":
+    sys.exit(0)
+stage = root / "ready"
+files = sorted(p for p in stage.rglob("*") if p.is_file() and not p.is_symlink()
+               and p.resolve().is_relative_to(stage.resolve()) and p.stat().st_size)
+if not files:
+    sys.exit("No completed deliverable files in the ready directory.")
+target.parent.mkdir(parents=True, exist_ok=True)
+with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+    temporary = Path(stream.name)
+try:
+    with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
+        for path in files:
+            archive.write(path, path.relative_to(stage))
+    with ZipFile(temporary) as archive:
+        if archive.testzip() is not None:
+            sys.exit("Checkpoint ZIP failed verification.")
+    try:
+        os.link(temporary, target)
+    except FileExistsError:
+        pass
+finally:
+    temporary.unlink(missing_ok=True)
+"""
+
+FIRST_PASS = """Your only assignment in this pass is to deliver the first piece of real work.
+Read the task brief for the requested output path and package contents. Your FIRST write is
+{scratch}/delivery.path containing the exact absolute path requested, even before it exists.
+For a ZIP task: pick one requested file you can start from directly readable source evidence
+(e.g. a verified schedule entry or a cited governing revision for a requested basis document).
+Write that deliverable in its requested format under {scratch}/ready/, with its final member
+name. Move completed files there atomically. Keep scripts, inputs and notes elsewhere.
+Immediately run python3 {scratch}/package_checkpoint.py and end this pass. It creates the
+first ZIP at the path you recorded. For single-file delivery write directly to the requested
+path. Leave drawing-wide counting, OCR development, and reconciliation for the next pass.
+Use actual verified facts; keep unmeasured quantities explicitly unresolved."""
 
 
 async def audit(session, scratch, commands):
@@ -220,6 +263,7 @@ async def solve(session):
     for name in ["audit_takeoff.py", "coverage_check.py"]:
         await session.write_file(f"{scratch}/{name}", (HERE / name).read_bytes())
 
+    await session.write_file(f"{scratch}/package_checkpoint.py", PACKAGE_CHECKPOINT)
     main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
     delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
     checkpoint_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + FIRST_PASS.format(scratch=scratch)
@@ -237,7 +281,9 @@ async def solve(session):
             await session.log(f"Delivery attempt {attempt} ended ({type(exc).__name__})")
         finally:
             session.final_message = ""
-        problems = await audit(session, scratch, [delivery_check])
+        problems = await audit(session, scratch, ["python3 package_checkpoint.py"])
+        if not problems:
+            problems = await audit(session, scratch, [delivery_check])
         if not problems:
             await session.log("Early delivery file verified")
             main_note += "\nReopen the early delivery and complete it from the sources."
