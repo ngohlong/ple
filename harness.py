@@ -220,6 +220,36 @@ async def solve(session):
     for name in ["audit_takeoff.py", "coverage_check.py"]:
         await session.write_file(f"{scratch}/{name}", (HERE / name).read_bytes())
 
+    main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
+    delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
+    checkpoint_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + FIRST_PASS.format(scratch=scratch)
+    for attempt in (1, 2):
+        remaining = session.time_left()
+        checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
+        if checkpoint_budget < 30:
+            if attempt == 1:
+                return await pi_starter.solve(session, note=main_note)
+            return "Early delivery could not be verified: " + " ".join(problems)
+        try:
+            async with asyncio.timeout(checkpoint_budget):
+                await pi_starter.solve(session, note=checkpoint_note)
+        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+            await session.log(f"Delivery attempt {attempt} ended ({type(exc).__name__})")
+        finally:
+            session.final_message = ""
+        problems = await audit(session, scratch, [delivery_check])
+        if not problems:
+            await session.log("Early delivery file verified")
+            main_note += "\nReopen the early delivery and complete it from the sources."
+            break
+        await session.log(f"Delivery attempt {attempt} failed verification: " + " ".join(problems))
+        checkpoint_note += ("\nRecover any existing partial work first. Inspect the required output "
+                            "directory. If a usable archive already exists, reopen it and record "
+                            "the path. Otherwise package the source-supported work completed so far. "
+                            "Verify the archive before further analysis.\n" + " ".join(problems))
+    else:
+        return "Early delivery could not be verified after two attempts: " + " ".join(problems)
+
     remaining = session.time_left()
     budget = min(600, 0.15 * remaining) if remaining is not None else 600
     count = None
@@ -234,34 +264,15 @@ async def solve(session):
         finally:
             session.final_message = ""
 
-    main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
-    delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
-    remaining = session.time_left()
-    checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
-    if checkpoint_budget >= 30:
-        try:
-            async with asyncio.timeout(checkpoint_budget):
-                await pi_starter.solve(session, note=main_note + "\n" + FIRST_PASS.format(scratch=scratch))
-        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
-            await session.log(f"Early delivery pass ended ({type(exc).__name__})")
-        finally:
-            session.final_message = ""
-        problems = await audit(session, scratch, [delivery_check])
-        if problems:
-            await session.log("Early delivery check: " + " ".join(problems))
-            main_note += "\nFirst recover the missing package: " + " ".join(problems)
-        else:
-            await session.log("Early delivery file verified")
-            main_note += "\nReopen the early delivery and complete it from the sources."
     summary = await pi_starter.solve(session, note=main_note, reserve=600)
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
-    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_SOURCE_IDS), "python3 -c " + shlex.quote(CHECK_GRID),
+    commands = ["python3 -c " + shlex.quote(CHECK_SOURCE_IDS), "python3 -c " + shlex.quote(CHECK_GRID),
                 "python3 -c " + shlex.quote(CHECK_KEYNOTES), "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
     if count is not None:
         commands.append("python3 coverage_check.py coverage.csv evidence.csv")
-    findings = await audit(session, scratch, commands)
+    findings = await audit(session, scratch, [delivery_check]) or await audit(session, scratch, commands)
     if not findings:
         await session.log("Primary audit passed; independent count " + ("passed" if count is not None else "unavailable"))
         return summary
@@ -278,7 +289,7 @@ async def solve(session):
     try:
         session.final_message = ""
         repaired = await pi_starter.solve(session, instruction=repair, note=main_note)
-        remaining_findings = await audit(session, scratch, commands)
+        remaining_findings = await audit(session, scratch, [delivery_check]) or await audit(session, scratch, commands)
         if remaining_findings:
             return repaired + "\nFinal audit still needs review: " + "\n".join(remaining_findings)
         return repaired
