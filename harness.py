@@ -24,6 +24,14 @@ to its primary plan view only. For an unreadable drawing, omit the uncertain row
 """
 
 MAIN_NOTE = """For this device takeoff, create the requested engineering deliverables first.
+For tasks requesting a locations table and criteria register, read the drawing title
+blocks and criteria manual before generating the tables. Save their printed sheet IDs
+and required criterion-family IDs verbatim in {scratch}/source_ids.json as lists
+under "sheets" and "families". Include every required family in register.csv, with a
+document and clause that actually support the entry; disclose any unmet requirements.
+Use title-block IDs in locations.csv and give the supporting sheets for each mark in
+the basis. Apply project-wide quantity price bands to the aggregate required quantity
+per SKU when specified by the project.
 After writing a real deliverable at the location required by the task, record its absolute
 path as one line in {scratch}/delivery.path. If an archive is requested, record the final
 archive itself. Write revisions to a temporary sibling, verify them, then atomically
@@ -101,6 +109,46 @@ with ZipFile(path) as archive:
             if invalid:
                 sys.exit(f"{len(invalid)} unverified sheet/bay pairs: {sorted(invalid)[:12]}. "
                          "Recheck the sheet axes and device positions in the drawings.")
+"""
+
+CHECK_SOURCE_IDS = r"""import csv
+import json
+from io import TextIOWrapper
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+
+path = Path(Path("delivery.path").read_text().strip())
+if path.suffix.lower() != ".zip":
+    sys.exit(0)
+with ZipFile(path) as archive:
+    names = {Path(name).name.lower(): name for name in archive.namelist()}
+    if not {"locations.csv", "register.csv"}.issubset(names):
+        sys.exit(0)
+
+    def column(name, key):
+        with archive.open(names[name]) as stream:
+            rows = csv.DictReader(TextIOWrapper(stream, encoding="utf-8-sig"))
+            if key not in (rows.fieldnames or []):
+                return None
+            return {(row[key] or "").strip() for row in rows}
+
+    sheets = column("locations.csv", "sheet")
+    families = column("register.csv", "family")
+    if sheets is None or families is None:
+        sys.exit(0)
+    contract = Path("source_ids.json")
+    if not contract.is_file():
+        sys.exit("Read the source title blocks and criteria list and write source_ids.json.")
+    ids = json.loads(contract.read_text())
+    for field in ("sheets", "families"):
+        values = ids.get(field)
+        if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
+            sys.exit(f"Missing source identifiers for {field}")
+    unknown = sheets - {v.strip() for v in ids["sheets"]}
+    missing = {v.strip() for v in ids["families"]} - {v.split(" (")[0] for v in families}
+    if unknown or missing:
+        sys.exit(f"Unrecognized sheet IDs: {sorted(unknown)}. Missing register families: {sorted(missing)}.")
 """
 
 CHECK_KEYNOTES = r"""import csv
@@ -209,7 +257,7 @@ async def solve(session):
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
-    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_GRID),
+    commands = [delivery_check, "python3 -c " + shlex.quote(CHECK_SOURCE_IDS), "python3 -c " + shlex.quote(CHECK_GRID),
                 "python3 -c " + shlex.quote(CHECK_KEYNOTES), "python3 audit_takeoff.py evidence.csv catalog.csv bom.csv"]
     if count is not None:
         commands.append("python3 coverage_check.py coverage.csv evidence.csv")
