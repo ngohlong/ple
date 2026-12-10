@@ -267,39 +267,35 @@ async def solve(session):
     main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
     delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
     checkpoint_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + FIRST_PASS.format(scratch=scratch)
-    for attempt in (1, 2):
-        remaining = session.time_left()
-        checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
-        if checkpoint_budget < 30:
-            if attempt == 1:
-                return await pi_starter.solve(session, note=main_note)
-            return "Early delivery could not be verified: " + " ".join(problems)
-        try:
-            async with asyncio.timeout(checkpoint_budget):
-                await pi_starter.solve(session, note=checkpoint_note)
-        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
-            await session.log(f"Delivery attempt {attempt} ended ({type(exc).__name__})")
-        finally:
-            session.final_message = ""
-        problems = await audit(session, scratch, ["python3 package_checkpoint.py"])
-        if not problems:
-            problems = await audit(session, scratch, [delivery_check])
-        if not problems:
-            await session.log("Early delivery file verified")
-            main_note += "\nReopen the early delivery and complete it from the sources."
-            break
-        await session.log(f"Delivery attempt {attempt} failed verification: " + " ".join(problems))
-        checkpoint_note += ("\nRecover any existing partial work first. Inspect the required output "
-                            "directory. If a usable archive already exists, reopen it and record "
-                            "the path. Otherwise package the source-supported work completed so far. "
-                            "Verify the archive before further analysis.\n" + " ".join(problems))
+    remaining = session.time_left()
+    checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
+    if checkpoint_budget < 30:
+        return await pi_starter.solve(session, note=main_note)
+    try:
+        async with asyncio.timeout(checkpoint_budget):
+            await pi_starter.solve(session, note=checkpoint_note)
+    except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+        await session.log(f"Delivery attempt ended ({type(exc).__name__})")
+    finally:
+        session.final_message = ""
+    package_check = "python3 package_checkpoint.py"
+    problems = await audit(session, scratch, [package_check]) or await audit(session, scratch, [delivery_check])
+    if problems:
+        await session.log("Early delivery pending; starting main pass: " + " ".join(problems))
+        main_note += ("\nContinue the first pass's work in the task filesystem. Read the recorded "
+                      "delivery.path if present and reuse scripts and evidence already created. "
+                      "Write a source-supported deliverable directly at the required path as soon "
+                      "as possible. For ZIP delivery you can stage finished members under "
+                      f"{scratch}/ready/ and run python3 {scratch}/package_checkpoint.py to "
+                      "save the first archive. Finish and atomically replace that archive.")
     else:
-        return "Early delivery could not be verified after two attempts: " + " ".join(problems)
+        await session.log("Early delivery file verified")
+        main_note += "\nReopen the early delivery and complete it from the sources."
 
     remaining = session.time_left()
     budget = min(600, 0.15 * remaining) if remaining is not None else 600
     count = None
-    if budget >= 30:
+    if not problems and budget >= 30:
         try:
             async with asyncio.timeout(budget):
                 report = await pi_starter.solve(session, note=COUNT_NOTE, reserve=30)
@@ -311,6 +307,8 @@ async def solve(session):
             session.final_message = ""
 
     summary = await pi_starter.solve(session, note=main_note, reserve=600)
+    if problems:
+        await audit(session, scratch, [package_check])
     if count is not None:
         await session.write_file(f"{scratch}/coverage.csv", count)
     # Only now expose the independent count. A fresh Pi process handled each pass.
