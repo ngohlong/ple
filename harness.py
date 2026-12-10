@@ -1,6 +1,7 @@
 """Route priced takeoffs through a source-only count and a bounded repair pass."""
 import asyncio
 import csv
+import json
 from pathlib import Path
 import re
 import secrets
@@ -242,6 +243,26 @@ path. Leave drawing-wide counting, OCR development, and reconciliation for the n
 Use actual verified facts; keep unmeasured quantities explicitly unresolved."""
 
 
+async def stage_first_member(session, scratch, reply):
+    text = reply.strip()
+    if text.startswith("```json\n") and text.endswith("\n```"):
+        text = text[8:-4]
+    item = json.loads(text)
+    if not isinstance(item, dict):
+        raise ValueError("expected a JSON object")
+    target, member, content = (item.get(key) for key in ("target", "member", "content"))
+    if not all(isinstance(value, str) and value.strip() for value in (target, member, content)):
+        raise ValueError("missing target, member or content")
+    path = Path(target)
+    if (not path.is_absolute() or not path.is_relative_to(session.workdir)
+            or ".." in path.parts or path.suffix.lower() != ".zip"):
+        raise ValueError("expected a ZIP path in the task workspace")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. -]*\.(?:md|txt|csv)", member, re.I):
+        raise ValueError("expected a plain text member filename")
+    await session.write_file(f"{scratch}/ready/{member}", content)
+    await session.write_file(f"{scratch}/delivery.path", target + "\n")
+
+
 async def audit(session, scratch, commands):
     findings = []
     for command in commands:
@@ -273,8 +294,22 @@ async def solve(session):
         return await pi_starter.solve(session, note=main_note)
     try:
         async with asyncio.timeout(checkpoint_budget):
-            await pi_starter.solve(session, note=checkpoint_note)
-    except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+            if re.search(r"\bzip\b", session.instruction, re.I):
+                brief = ("Prepare ONE requested text member for a partial ZIP now. Read the "
+                         "brief below as reference. Use at most three short read-only inspections "
+                         "of project documents. Pick a requested member such as a basis document "
+                         "and write its first substantive, source-cited section. State which "
+                         "quantities remain unresolved. Return only a JSON object with target "
+                         "(exact absolute ZIP path), member (requested filename), and content "
+                         "(actual file text). The harness writes it. Stop after that object. "
+                         "Defer drawing analysis to the next pass.\n\nReference brief:\n"
+                         + session.instruction)
+                reply = await pi_starter.solve(session, instruction=brief,
+                                               note="Produce the single partial deliverable specified by the user.")
+                await stage_first_member(session, scratch, reply)
+            else:
+                await pi_starter.solve(session, note=checkpoint_note)
+    except (TimeoutError, RuntimeError, ValueError, taskbridge.TaskError) as exc:
         await session.log(f"Delivery attempt ended ({type(exc).__name__})")
     finally:
         session.final_message = ""
