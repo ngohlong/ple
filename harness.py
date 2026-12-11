@@ -83,6 +83,30 @@ if path.suffix.lower() == ".zip":
 print(path)
 """
 
+CHECK_TAKEOFF = """import csv
+from io import TextIOWrapper
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+
+target = Path(Path("delivery.path").read_text().strip())
+with ZipFile(target) as archive:
+    if archive.namelist().count("takeoff.csv") != 1:
+        sys.exit("Expected one root-level takeoff.csv in the delivered ZIP.")
+    with archive.open("takeoff.csv") as raw:
+        rows = csv.DictReader(TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+        required = {"type_mark", "description", "quantity"}
+        if not required.issubset(rows.fieldnames or ()):
+            sys.exit("Expected type_mark, description and quantity columns in takeoff.csv.")
+        for row in rows:
+            quantity = (row.get("quantity") or "").strip()
+            if ((row.get("type_mark") or "").strip() and (row.get("description") or "").strip()
+                    and quantity.isdecimal() and int(quantity) > 0):
+                break
+        else:
+            sys.exit("Missing a populated takeoff row with a positive device count.")
+"""
+
 CHECK_GRID = """import csv
 from io import TextIOWrapper
 from pathlib import Path
@@ -267,6 +291,8 @@ async def stage_first_member(session, scratch, reply):
         raise ValueError("expected a ZIP path in the task workspace")
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. -]*\.(?:md|txt|csv)", member, re.I):
         raise ValueError("expected a plain text member filename")
+    if "takeoff.csv" in session.instruction.lower() and member != "takeoff.csv":
+        raise ValueError("return the requested takeoff.csv as the first file")
     await session.write_file(f"{scratch}/ready/{member}", content)
     await session.write_file(f"{scratch}/delivery.path", target + "\n")
 
@@ -295,25 +321,36 @@ async def solve(session):
     await session.write_file(f"{scratch}/package_checkpoint.py", PACKAGE_CHECKPOINT)
     main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
     delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
+    named_takeoff = "takeoff.csv" in session.instruction.lower()
+    if named_takeoff:
+        delivery_check += " && python3 -c " + shlex.quote(CHECK_TAKEOFF)
     checkpoint_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + FIRST_PASS.format(scratch=scratch)
     remaining = session.time_left()
     checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
     if checkpoint_budget < 30:
         return await pi_starter.solve(session, note=main_note)
+    reply = ""
     zip_requested = bool(re.search(r"\bzip\b", session.instruction, re.I))
     try:
         async with asyncio.timeout(checkpoint_budget):
             if zip_requested:
                 brief = ("Prepare ONE requested text member for a partial ZIP now. Read the "
                          "brief below as reference. Use at most three short read-only inspections "
-                         "of project documents. Pick a requested member such as a basis document "
+                         "of project documents. Pick the requested quantity table when available "
                          "and write its first substantive, source-cited section. State which "
                          "quantities remain unresolved. Use this exact response format, with a "
                          "blank line before the file contents and PLE-END on its own final line:\n"
                          "PLE-FILE\nTarget: <absolute ZIP path>\nMember: <requested filename>\n\n"
                          "<actual complete text for this member>\nPLE-END\n"
-                         "The harness writes it. Defer drawing analysis.\n\nReference brief:\n"
+                         "The harness writes it. Defer project-wide analysis.\n\nReference brief:\n"
                          + session.instruction)
+                brief += ("\nFor a requested CSV device takeoff, the first file must be the actual "
+                          "takeoff table, using the requested header. Inspect a single legible "
+                          "sheet region or applicable schedule and legend. Count verified physical "
+                          "devices of one type and emit the measured subtotal immediately. "
+                          "Do not substitute a basis document, fabricate quantities, count legend "
+                          "symbols, or claim a partial observation covers the whole project. "
+                          "After PLE-END, cite the sheet, region and counted mark for later review.")
                 for attempt in range(2):
                     session.final_message = ""
                     reply = await pi_starter.solve(session, instruction=brief,
@@ -326,7 +363,7 @@ async def solve(session):
                                           f"({len(reply)} characters)")
                         if attempt:
                             raise
-                        brief += ("\nYour previous response failed validation. Return the file in "
+                        brief += (f"\nYour previous response failed validation ({exc}). Return the file in "
                                   "the PLE-FILE format above.\nPrevious response:\n" + reply[:4000])
             else:
                 await pi_starter.solve(session, note=checkpoint_note)
@@ -350,7 +387,12 @@ async def solve(session):
                       "save the first archive. Finish and atomically replace that archive.")
     else:
         await session.log("Early delivery file verified")
-        main_note += "\nReopen the early delivery and complete it from the sources."
+        main_note += ("\nReopen the early delivery. Extend its measured rows and add the other "
+                      "requested files to the same ZIP. Preserve completed members when replacing "
+                      "the ZIP. Record the first observed sheet and count in evidence.csv before "
+                      "further drawing analysis.")
+        if "PLE-END" in reply:
+            main_note += "\nFirst-pass source note: " + reply.rsplit("PLE-END", 1)[1][:1500]
 
     remaining = session.time_left()
     budget = min(600, 0.15 * remaining) if remaining is not None else 600
