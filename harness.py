@@ -240,6 +240,10 @@ if not target.is_absolute():
 if target.exists() or target.suffix.lower() != ".zip":
     sys.exit(0)
 stage = root / "ready"
+if (root / "validate_takeoff.py").is_file():
+    from validate_takeoff import validate_takeoff
+    with (stage / "takeoff.csv").open(encoding="utf-8-sig", newline="") as stream:
+        validate_takeoff(stream)
 files = sorted(p for p in stage.rglob("*") if p.is_file() and not p.is_symlink()
                and p.resolve().is_relative_to(stage.resolve()) and p.stat().st_size)
 if not files:
@@ -260,6 +264,54 @@ try:
         pass
 finally:
     temporary.unlink(missing_ok=True)
+"""
+
+MATCH_CROP = """from argparse import ArgumentParser
+from PIL import Image
+import numpy as np
+from scipy.signal import correlate
+from scipy.ndimage import maximum_filter
+
+parser = ArgumentParser(description="Locate legend glyph candidates within a plan region.")
+parser.add_argument("legend")
+parser.add_argument("plan")
+parser.add_argument("--glyph", nargs=4, type=int, required=True, metavar=("L","T","R","B"))
+parser.add_argument("--region", nargs=4, type=int, required=True, metavar=("L","T","R","B"))
+parser.add_argument("--scale", type=float, default=1.0)
+args = parser.parse_args()
+
+def crop(file, box):
+    with Image.open(file) as image:
+        l, t, r, b = box
+        if not (0 <= l < r <= image.width and 0 <= t < b <= image.height):
+            parser.error("crop outside image")
+        return image.crop(box).convert("L")
+
+glyph = crop(args.legend, args.glyph)
+plan = crop(args.plan, args.region)
+if not 0.25 <= args.scale <= 4 or max(plan.size) > 2048:
+    parser.error("use a bounded scale and a plan crop at most 2048 pixels per side")
+shape = tuple(max(1, round(v * args.scale)) for v in glyph.size)
+if any(a > b for a, b in zip(shape, plan.size)):
+    parser.error("scaled glyph exceeds plan crop")
+pattern = np.asarray(glyph.resize(shape), dtype=float) < 128
+pixels = (np.asarray(plan, dtype=float) < 128).astype(float)
+centered = pattern - pattern.mean()
+energy = np.sum(centered ** 2)
+if energy == 0:
+    parser.error("constant glyph crop")
+h, w = pattern.shape
+integral = np.pad(pixels.cumsum(0).cumsum(1), ((1,0),(1,0)))
+ink = integral[h:,w:] - integral[:-h,w:] - integral[h:,:-w] + integral[:-h,:-w]
+norm = np.sqrt(energy * np.maximum(0, ink - ink**2 / pattern.size))
+scores = np.zeros_like(norm)
+np.divide(correlate(pixels, centered, mode="valid", method="fft"), norm, out=scores, where=norm>0)
+peaks = (scores >= 0.7) & (scores == maximum_filter(scores, size=(h,w)))
+ys, xs = np.where(peaks)
+for i in np.argsort(-scores[ys,xs])[:20]:
+    x, y = xs[i], ys[i]
+    print(f"candidate center=({args.region[0]+x+w//2},{args.region[1]+y+h//2}) score={scores[y,x]:.3f}")
+print("Verify candidates against the drawing before counting.")
 """
 
 FIRST_PASS = """Your only assignment in this pass is to deliver the first piece of real work.
@@ -361,10 +413,28 @@ async def solve(session):
                           "Do not substitute a basis document, fabricate quantities, count legend "
                           "symbols, or claim a partial observation covers the whole project. "
                           "After PLE-END, cite the sheet, region and counted mark for later review.")
+                if named_takeoff:
+                    await session.write_file(f"{scratch}/validate_takeoff.py",
+                                             "import csv\n" + inspect.getsource(validate_takeoff))
+                    await session.write_file(f"{scratch}/match_crop.py", MATCH_CROP)
+                    brief += (f"\nUse {scratch}/match_crop.py LEGEND.png PLAN.png --glyph L T R B "
+                              "--region L T R B [--scale 1.0] for ranked pixel candidates. "
+                              "Identify just one clear legend glyph. Use a bounded primary plan "
+                              "crop and verify each distinct instance you count in context. "
+                              "Skip OCR development and whole-sheet scans. Immediately after a "
+                              "verified observation, use the write tool to save the absolute ZIP "
+                              f"path in {scratch}/delivery.path and the CSV in {scratch}/ready/takeoff.csv. "
+                              "Leave unresolved rows out. End the pass when both writes succeed.")
                 for attempt in range(2):
                     session.final_message = ""
                     reply = await pi_starter.solve(session, instruction=brief,
                                                    note="Complete the single partial deliverable requested.")
+                    if named_takeoff:
+                        ready = await session.exec(f"test -s {scratch}/ready/takeoff.csv && test -s {scratch}/delivery.path")
+                        if ready.get("exit_code") == 0:
+                            failures = await audit(session, scratch, ["python3 package_checkpoint.py"])
+                            if not failures:
+                                break
                     try:
                         await stage_first_member(session, scratch, reply)
                         break
