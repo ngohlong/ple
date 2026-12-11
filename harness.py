@@ -1,6 +1,8 @@
 """Route priced takeoffs through a source-only count and a bounded repair pass."""
 import asyncio
 import csv
+import inspect
+import io
 import json
 from pathlib import Path
 import re
@@ -83,7 +85,20 @@ if path.suffix.lower() == ".zip":
 print(path)
 """
 
-CHECK_TAKEOFF = """import csv
+def validate_takeoff(stream):
+    rows = csv.DictReader(stream)
+    if not {"type_mark", "description", "quantity"}.issubset(rows.fieldnames or ()):
+        raise ValueError("Expected type_mark, description and quantity columns in takeoff.csv.")
+    for row in rows:
+        quantity = (row.get("quantity") or "").strip()
+        if ((row.get("type_mark") or "").strip() and (row.get("description") or "").strip()
+                and quantity.isdecimal() and int(quantity) > 0):
+            return
+    raise ValueError("No measured count. Inspect one actual plan region or an explicit schedule "
+                     "quantity. Return one verified subtotal and cite its source after PLE-END.")
+
+
+CHECK_TAKEOFF = "import csv\n" + inspect.getsource(validate_takeoff) + """
 from io import TextIOWrapper
 from pathlib import Path
 from zipfile import ZipFile
@@ -94,17 +109,10 @@ with ZipFile(target) as archive:
     if archive.namelist().count("takeoff.csv") != 1:
         sys.exit("Expected one root-level takeoff.csv in the delivered ZIP.")
     with archive.open("takeoff.csv") as raw:
-        rows = csv.DictReader(TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
-        required = {"type_mark", "description", "quantity"}
-        if not required.issubset(rows.fieldnames or ()):
-            sys.exit("Expected type_mark, description and quantity columns in takeoff.csv.")
-        for row in rows:
-            quantity = (row.get("quantity") or "").strip()
-            if ((row.get("type_mark") or "").strip() and (row.get("description") or "").strip()
-                    and quantity.isdecimal() and int(quantity) > 0):
-                break
-        else:
-            sys.exit("Missing a populated takeoff row with a positive device count.")
+        try:
+            validate_takeoff(TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+        except (ValueError, csv.Error) as exc:
+            sys.exit(str(exc))
 """
 
 CHECK_GRID = """import csv
@@ -293,6 +301,8 @@ async def stage_first_member(session, scratch, reply):
         raise ValueError("expected a plain text member filename")
     if "takeoff.csv" in session.instruction.lower() and member != "takeoff.csv":
         raise ValueError("return the requested takeoff.csv as the first file")
+    if member == "takeoff.csv":
+        validate_takeoff(io.StringIO(content.removeprefix("\ufeff"), newline=""))
     await session.write_file(f"{scratch}/ready/{member}", content)
     await session.write_file(f"{scratch}/delivery.path", target + "\n")
 
@@ -335,7 +345,7 @@ async def solve(session):
         async with asyncio.timeout(checkpoint_budget):
             if zip_requested:
                 brief = ("Prepare ONE requested text member for a partial ZIP now. Read the "
-                         "brief below as reference. Use at most three short read-only inspections "
+                         "brief below as reference. Use focused read-only inspections "
                          "of project documents. Pick the requested quantity table when available "
                          "and write its first substantive, source-cited section. State which "
                          "quantities remain unresolved. Use this exact response format, with a "
@@ -358,16 +368,16 @@ async def solve(session):
                     try:
                         await stage_first_member(session, scratch, reply)
                         break
-                    except ValueError as exc:
+                    except (ValueError, csv.Error) as exc:
                         await session.log(f"Checkpoint response {attempt + 1}: {exc} "
                                           f"({len(reply)} characters)")
                         if attempt:
-                            raise
+                            return f"Checkpoint validation failed after two responses: {exc}"
                         brief += (f"\nYour previous response failed validation ({exc}). Return the file in "
                                   "the PLE-FILE format above.\nPrevious response:\n" + reply[:4000])
             else:
                 await pi_starter.solve(session, note=checkpoint_note)
-    except (TimeoutError, RuntimeError, ValueError, taskbridge.TaskError) as exc:
+    except (TimeoutError, RuntimeError, ValueError, csv.Error, taskbridge.TaskError) as exc:
         await session.log(f"Delivery attempt ended ({type(exc).__name__})")
     finally:
         session.final_message = ""
