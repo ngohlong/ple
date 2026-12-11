@@ -245,12 +245,20 @@ Use actual verified facts; keep unmeasured quantities explicitly unresolved."""
 
 async def stage_first_member(session, scratch, reply):
     text = reply.strip()
-    if text.startswith("```json\n") and text.endswith("\n```"):
-        text = text[8:-4]
-    item = json.loads(text)
-    if not isinstance(item, dict):
-        raise ValueError("expected a JSON object")
-    target, member, content = (item.get(key) for key in ("target", "member", "content"))
+    header = re.search(r"^PLE-FILE[ \t]*\r?\nTarget: ([^\r\n]+)\r?\nMember: ([^\r\n]+)\r?\n\r?\n",
+                       text, re.MULTILINE)
+    if header:
+        target, member = (value.strip() for value in header.groups())
+        content, end, _ = text[header.end():].partition("\nPLE-END")
+        if not end:
+            raise ValueError("incomplete PLE-FILE response")
+    else:
+        if text.startswith("```json\n") and text.endswith("\n```"):
+            text = text[8:-4]
+        item = json.loads(text)
+        if not isinstance(item, dict):
+            raise ValueError("expected a file response")
+        target, member, content = (item.get(key) for key in ("target", "member", "content"))
     if not all(isinstance(value, str) and value.strip() for value in (target, member, content)):
         raise ValueError("missing target, member or content")
     path = Path(target)
@@ -292,21 +300,34 @@ async def solve(session):
     checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
     if checkpoint_budget < 30:
         return await pi_starter.solve(session, note=main_note)
+    zip_requested = bool(re.search(r"\bzip\b", session.instruction, re.I))
     try:
         async with asyncio.timeout(checkpoint_budget):
-            if re.search(r"\bzip\b", session.instruction, re.I):
+            if zip_requested:
                 brief = ("Prepare ONE requested text member for a partial ZIP now. Read the "
                          "brief below as reference. Use at most three short read-only inspections "
                          "of project documents. Pick a requested member such as a basis document "
                          "and write its first substantive, source-cited section. State which "
-                         "quantities remain unresolved. Return only a JSON object with target "
-                         "(exact absolute ZIP path), member (requested filename), and content "
-                         "(actual file text). The harness writes it. Stop after that object. "
-                         "Defer drawing analysis to the next pass.\n\nReference brief:\n"
+                         "quantities remain unresolved. Use this exact response format, with a "
+                         "blank line before the file contents and PLE-END on its own final line:\n"
+                         "PLE-FILE\nTarget: <absolute ZIP path>\nMember: <requested filename>\n\n"
+                         "<actual complete text for this member>\nPLE-END\n"
+                         "The harness writes it. Defer drawing analysis.\n\nReference brief:\n"
                          + session.instruction)
-                reply = await pi_starter.solve(session, instruction=brief,
-                                               note="Produce the single partial deliverable specified by the user.")
-                await stage_first_member(session, scratch, reply)
+                for attempt in range(2):
+                    session.final_message = ""
+                    reply = await pi_starter.solve(session, instruction=brief,
+                                                   note="Complete the single partial deliverable requested.")
+                    try:
+                        await stage_first_member(session, scratch, reply)
+                        break
+                    except ValueError as exc:
+                        await session.log(f"Checkpoint response {attempt + 1}: {exc} "
+                                          f"({len(reply)} characters)")
+                        if attempt:
+                            raise
+                        brief += ("\nYour previous response failed validation. Return the file in "
+                                  "the PLE-FILE format above.\nPrevious response:\n" + reply[:4000])
             else:
                 await pi_starter.solve(session, note=checkpoint_note)
     except (TimeoutError, RuntimeError, ValueError, taskbridge.TaskError) as exc:
@@ -315,6 +336,10 @@ async def solve(session):
         session.final_message = ""
     package_check = "python3 package_checkpoint.py"
     problems = await audit(session, scratch, [package_check]) or await audit(session, scratch, [delivery_check])
+    if problems and zip_requested:
+        reason = "ZIP checkpoint failed: " + " ".join(problems)
+        await session.log(reason)
+        return reason
     if problems:
         await session.log("Early delivery pending; starting main pass: " + " ".join(problems))
         main_note += ("\nContinue the first pass's work in the task filesystem. Read the recorded "
