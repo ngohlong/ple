@@ -14,6 +14,8 @@
 
 name: takeoff-verified
 model_api: openai-compatible/qwen4-35b-a3b
+# Local evaluations set the actual vLLM endpoint with --model-base-url.
+model_base_url: https://llm.example.org/v1
 install: >-
   npm ci --prefix {src} --no-fund --no-audit
   && uv venv --python 3.12 /opt/harness/venv
