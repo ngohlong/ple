@@ -79,8 +79,69 @@ async def audit(session, scratch, commands):
     return findings
 
 
+ZIP_AUDIT = """from pathlib import Path
+from zipfile import ZipFile
+import sys
+
+target = Path(sys.argv[1])
+if not target.is_file():
+    sys.exit(f"Missing deliverable at {target}")
+with ZipFile(target) as archive:
+    files = [item for item in archive.infolist() if not item.is_dir() and item.file_size]
+    if not files:
+        sys.exit(f"No nonempty files in {target}")
+    if archive.testzip() is not None:
+        sys.exit(f"Damaged archive at {target}")
+"""
+
+
+async def solve_archive(session, target):
+    note = pi_starter.NOTE.format(workdir=session.workdir) + (
+        f"\nDeliver the requested files in {target}. Save the first source-supported "
+        "deliverable there as soon as it is ready. Update the archive atomically as you "
+        "complete more work. Reopen it and check the required names and contents before finishing."
+    )
+    check = "python3 -c " + shlex.quote(ZIP_AUDIT) + " " + shlex.quote(target)
+    remaining = session.time_left()
+    reserve = min(900, remaining * 0.2) if remaining is not None else 900
+    summary = await pi_starter.solve(session, note=note, reserve=reserve)
+    findings = await audit(session, session.workdir, [check])
+    if not findings:
+        await session.log("Delivery ZIP verified: " + target)
+        return summary
+
+    await session.log("Delivery ZIP check failed: " + findings[0][:500])
+    remaining = session.time_left()
+    budget = min(900, remaining - 45) if remaining is not None else 900
+    if budget >= 60:
+        session.final_message = ""
+        recovery = (
+            session.instruction + "\n\nThe previous pass ended with a delivery issue: "
+            + findings[0] + "\nInspect existing work and scripts first. Package completed "
+            "deliverables at the exact requested path now. Recover missing work from the "
+            "source documents within the remaining time. Disclose unresolved items."
+            + "\nPrevious progress:\n" + summary[-1500:]
+        )
+        try:
+            async with asyncio.timeout(budget):
+                summary = await pi_starter.solve(session, instruction=recovery, note=note, reserve=30)
+        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+            await session.log(f"ZIP recovery ended ({type(exc).__name__})")
+        findings = await audit(session, session.workdir, [check])
+        if not findings:
+            await session.log("Delivery ZIP recovered: " + target)
+            return summary
+    await session.log("Delivery ZIP unresolved: " + findings[0][:500])
+    return summary + "\nDelivery issue: " + findings[0]
+
+
 async def solve(session):
     if not (TAKEOFF.search(session.instruction) and DRAWING.search(session.instruction)):
+        paths = set(re.findall(r"(?<![\w./-])(?:/[\w.-]+)*/submission\.zip\b", session.instruction))
+        if len(paths) == 1:
+            target = Path(paths.pop())
+            if target.is_relative_to(session.workdir) and ".." not in target.parts:
+                return await solve_archive(session, str(target))
         return await pi_starter.solve(session)
 
     scratch = "/tmp/ple-takeoff-" + secrets.token_hex(8)
