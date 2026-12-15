@@ -93,6 +93,9 @@ with ZipFile(target) as archive:
         sys.exit(f"No nonempty files in {target}")
     if archive.testzip() is not None:
         sys.exit(f"Damaged archive at {target}")
+    missing = sorted(set(sys.argv[2:]) - {item.filename for item in files})
+    if missing:
+        sys.exit("Missing required members: " + ", ".join(missing))
 """
 
 
@@ -101,8 +104,9 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED
 import sys
 
-ready, target = map(Path, sys.argv[1:])
-if target.exists() or not ready.is_dir() or ready.is_symlink():
+ready, target = map(Path, sys.argv[1:3])
+required = set(sys.argv[3:])
+if (target.exists() and not required) or not ready.is_dir() or ready.is_symlink():
     sys.exit(0)
 files = [p for p in sorted(ready.rglob("*"))
          if p.is_file() and not p.is_symlink() and p.stat().st_size
@@ -115,12 +119,23 @@ with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
     temp = Path(stream.name)
 try:
     with ZipFile(temp, "w", ZIP_DEFLATED) as archive:
-        for file in files:
-            archive.write(file, file.relative_to(ready))
+        staged = {file.relative_to(ready).as_posix(): file for file in files}
+        if target.exists():
+            with ZipFile(target) as previous:
+                for item in previous.infolist():
+                    if item.file_size and not item.is_dir():
+                        archive.writestr(item, previous.read(item))
+                        staged.pop(item.filename, None)
+        for name, file in staged.items():
+            if not required or name in required:
+                archive.write(file, name)
     with ZipFile(temp) as archive:
         if archive.testzip() is not None:
             sys.exit("Staged ZIP failed integrity check")
-    target.hardlink_to(temp)
+    if target.exists() and required:
+        temp.replace(target)
+    else:
+        target.hardlink_to(temp)
 finally:
     temp.unlink(missing_ok=True)
 """
@@ -201,6 +216,64 @@ async def seed_register(session, ready):
         session.final_message = ""
 
 
+def repeated_deliverables(instruction):
+    """Expand numbered filenames with a single explicitly enumerated variable."""
+    match = re.search(r"\b([A-Z])\s+in\s+\{([\w, -]+)\}", instruction)
+    if not match:
+        return [], []
+    variable, choices = match.groups()
+    labels = [item.strip() for item in choices.split(",")]
+    if not 2 <= len(labels) <= 12 or not all(re.fullmatch(r"[\w-]+", item) for item in labels):
+        return [], []
+    templates = re.findall(r"^\s*\d+\.\s+\x60([\w.-]+\.\w+)\x60", instruction[match.end():], re.M)
+    groups = {}
+    shared = []
+    for name in dict.fromkeys(templates):
+        stem, suffix = name.rsplit(".", 1)
+        if stem.endswith("_" + variable):
+            groups.setdefault(suffix, []).extend(stem[:-1] + label + "." + suffix for label in labels)
+        else:
+            shared.append(name)
+    if not groups:
+        return [], []
+    return list(groups.values()), shared
+
+
+async def prepare_groups(session, scratch, ready, groups):
+    for names in groups:
+        left = session.time_left()
+        budget = min(1200, left * 0.2) if left is not None else 1200
+        if budget < 90:
+            break
+        files = ", ".join(names)
+        await session.log("Preparing members: " + files)
+        prompt = (
+            "Your assignment is one group of deliverables. Other passes handle remaining files. "
+            f"Write only {files} under {ready}. Start with {names[0]} and save it as soon as "
+            "the source evidence supports it. Reuse a script for the other variants. "
+            f"Inspect {ready} and {scratch}/progress.md for earlier work. Save your decisions, "
+            f"source references, assumptions and reusable inputs in {scratch}/progress.md. "
+            "For drawings, prioritize equipment selections, actual schedule values and layout. "
+            "For calculations, read the saved designs, use consistent inputs and report limitations. "
+            f"Use {scratch}/annual.py for scenario rollups where applicable. "
+            "Keep scripts outside the delivery folder. Do not assemble a ZIP. "
+            "Read only the sources needed for your group. Reference brief:\n" + session.instruction
+        )
+        session.final_message = ""
+        try:
+            async with asyncio.timeout(budget):
+                await pi_starter.solve(session, instruction=prompt,
+                                       note="Complete your assigned group in the shared task filesystem.")
+        except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
+            await session.log(f"Group pass ended ({type(exc).__name__})")
+        finally:
+            session.final_message = ""
+        missing = await audit(session, ready, [
+            f"test -s {shlex.quote(name)} || {{ echo {shlex.quote(name)}; exit 1; }}" for name in names
+        ])
+        await session.log("Missing staged members: " + (", ".join(missing).strip() or "none"))
+
+
 async def solve_archive(session, target):
     scratch = "/tmp/ple-output-" + secrets.token_hex(8)
     ready = scratch + "/ready"
@@ -208,7 +281,6 @@ async def solve_archive(session, target):
     await session.write_file(scratch + "/annual.py", ANNUAL_TOTALS)
     await session.exec("mkdir -p " + shlex.quote(ready))
     await seed_register(session, ready)
-    pack = shlex.join(["python3", scratch + "/pack.py", ready, target])
     note = pi_starter.NOTE.format(workdir=session.workdir) + (
         f"\nDeliver {target}. Create {ready} for finished archive members only. "
         f"Inspect {ready} first. Check any seeded register against the sources, expand it "
@@ -228,7 +300,13 @@ async def solve_archive(session, target):
         "and clause as you draft. Reopen the workbook and reconcile the register against "
         "the required list. Correct omissions and flag unsupported items."
     )
-    check = "python3 -c " + shlex.quote(ZIP_AUDIT) + " " + shlex.quote(target)
+    groups, shared = repeated_deliverables(session.instruction)
+    required = [name for group in groups for name in group] + shared
+    pack = shlex.join(["python3", scratch + "/pack.py", ready, target, *required])
+    if groups:
+        await prepare_groups(session, scratch, ready, groups)
+        note += "\nReview the staged groups first. Complete missing work and package: " + ", ".join(required)
+    check = shlex.join(["python3", "-c", ZIP_AUDIT, target, *required])
     remaining = session.time_left()
     reserve = min(900, remaining * 0.2) if remaining is not None else 900
     try:
