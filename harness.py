@@ -1,6 +1,7 @@
 """Route priced takeoffs through a source-only count and a bounded repair pass."""
 import asyncio
 import csv
+import io
 from pathlib import Path
 import re
 import secrets
@@ -108,7 +109,7 @@ files = [p for p in sorted(ready.rglob("*"))
          and not any(part.startswith((".", "~")) for part in p.relative_to(ready).parts)
          and p.suffix.lower() not in {".tmp", ".part", ".bak"}]
 if not files:
-    sys.exit(0)
+    sys.exit('No completed files in staging directory')
 target.parent.mkdir(parents=True, exist_ok=True)
 with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
     temp = Path(stream.name)
@@ -125,13 +126,94 @@ finally:
 """
 
 
+ANNUAL_TOTALS = '''"""Summarize hourly rates across mutually exclusive scenario bins."""
+from math import fsum, isclose, isfinite
+
+
+def annual_totals(rows, hours_key, power_keys, flow_keys, expected_hours):
+    """Input rates are kW and US gallons/min. Return energy, peak kW and kgal."""
+    rows = list(rows)
+    power_keys, flow_keys = tuple(power_keys), tuple(flow_keys)
+    if not rows or not power_keys or len(set(power_keys)) != len(power_keys):
+        raise ValueError("Supply bins and unique component power columns")
+
+    def number(row, key):
+        value = float(row[key])
+        if not isfinite(value) or value < 0:
+            raise ValueError(f"Invalid {key}: {value}")
+        return value
+
+    hours = [number(row, hours_key) for row in rows]
+    if expected_hours <= 0 or not isclose(fsum(hours), expected_hours, abs_tol=1e-6):
+        raise ValueError("Bin hours do not match the specified period")
+
+    def weighted(key):
+        return fsum(number(row, key) * duration for row, duration in zip(rows, hours))
+
+    energy = {key: weighted(key) for key in power_keys}
+    demands = [fsum(number(row, key) for key in power_keys) for row in rows]
+    return dict(component_kwh=energy, total_kwh=fsum(energy.values()),
+                peak_kw=max(demands), kgal={key: weighted(key) * 60 / 1000 for key in flow_keys})
+'''
+
+
+async def seed_register(session, ready):
+    # Only handle a single explicitly named root CSV with a declared column list.
+    declarations = re.findall(
+        r"^[ \t]*(?:\d+[.)]|[-*])?\s*\x60([\w-]*register\.csv)\x60[^\n]*?\bcolumns\s*:?\s*\x60([^\x60\n]+)\x60",
+        session.instruction, re.I | re.M)
+    if len(declarations) != 1:
+        return
+    name, columns = declarations[0]
+    keys = [key.strip() for key in columns.split(",")]
+    if not {"document", "clause", "requirement"}.issubset(keys):
+        return
+    remaining = session.time_left()
+    budget = min(360, remaining * 0.1) if remaining is not None else 360
+    if budget < 60:
+        return
+    prompt = (
+        f"Your sole assignment is an initial source register, {name}. Header: {','.join(keys)}. "
+        "Read the controlling project criteria and applicable revisions. Return CSV only, "
+        "starting with the header, as soon as you identify up to eight binding requirements "
+        "with precise document and clause references. Quote fields containing commas. "
+        "Include only fully sourced rows. Leave calculations and all other files to the next "
+        "agent. The following brief is reference material:\n" + session.instruction
+    )
+    try:
+        async with asyncio.timeout(budget):
+            reply = await pi_starter.solve(session, instruction=prompt,
+                                           note="Extract governing clauses only. Use read-only tools.")
+        text = reply.strip().removeprefix("\x60\x60\x60csv").removesuffix("\x60\x60\x60").strip()
+        rows = csv.reader(io.StringIO(text), strict=True)
+        if [field.strip() for field in next(rows, [])] != keys:
+            raise ValueError("unexpected register header")
+        records = [row for row in rows if len(row) == len(keys) and all(v.strip() for v in row)]
+        if not records:
+            raise ValueError("no complete rows")
+        output = io.StringIO()
+        csv.writer(output).writerows([keys, *records])
+        await session.write_file(f"{ready}/{name}", output.getvalue())
+        await session.log(f"Register staged: {len(records)} rows in {name}")
+    except (TimeoutError, RuntimeError, taskbridge.TaskError, csv.Error, ValueError) as exc:
+        await session.log(f"Register extraction skipped ({type(exc).__name__})")
+    finally:
+        session.final_message = ""
+
+
 async def solve_archive(session, target):
     scratch = "/tmp/ple-output-" + secrets.token_hex(8)
     ready = scratch + "/ready"
     await session.write_file(scratch + "/pack.py", PACK_READY)
+    await session.write_file(scratch + "/annual.py", ANNUAL_TOTALS)
+    await session.exec("mkdir -p " + shlex.quote(ready))
+    await seed_register(session, ready)
     pack = shlex.join(["python3", scratch + "/pack.py", ready, target])
     note = pi_starter.NOTE.format(workdir=session.workdir) + (
         f"\nDeliver {target}. Create {ready} for finished archive members only. "
+        f"Inspect {ready} first. Check any seeded register against the sources, expand it "
+        "and include it in the archive. For scenario bins use annual_totals from "
+        f"{scratch}/annual.py on numeric rows with component power keys only. "
         "Use the required member paths under it. Build files elsewhere and move them "
         "into this folder atomically. Keep working notes, raw extracts and drafts outside it. "
         "The harness can package this folder if the ZIP is missing. Update your ZIP "
