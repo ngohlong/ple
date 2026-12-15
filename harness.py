@@ -95,16 +95,65 @@ with ZipFile(target) as archive:
 """
 
 
+PACK_READY = """from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import ZipFile, ZIP_DEFLATED
+import sys
+
+ready, target = map(Path, sys.argv[1:])
+if target.exists() or not ready.is_dir() or ready.is_symlink():
+    sys.exit(0)
+files = [p for p in sorted(ready.rglob("*"))
+         if p.is_file() and not p.is_symlink() and p.stat().st_size
+         and not any(part.startswith((".", "~")) for part in p.relative_to(ready).parts)
+         and p.suffix.lower() not in {".tmp", ".part", ".bak"}]
+if not files:
+    sys.exit(0)
+target.parent.mkdir(parents=True, exist_ok=True)
+with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+    temp = Path(stream.name)
+try:
+    with ZipFile(temp, "w", ZIP_DEFLATED) as archive:
+        for file in files:
+            archive.write(file, file.relative_to(ready))
+    with ZipFile(temp) as archive:
+        if archive.testzip() is not None:
+            sys.exit("Staged ZIP failed integrity check")
+    target.hardlink_to(temp)
+finally:
+    temp.unlink(missing_ok=True)
+"""
+
+
 async def solve_archive(session, target):
+    scratch = "/tmp/ple-output-" + secrets.token_hex(8)
+    ready = scratch + "/ready"
+    await session.write_file(scratch + "/pack.py", PACK_READY)
+    pack = shlex.join(["python3", scratch + "/pack.py", ready, target])
     note = pi_starter.NOTE.format(workdir=session.workdir) + (
-        f"\nDeliver the requested files in {target}. Save the first source-supported "
-        "deliverable there as soon as it is ready. Update the archive atomically as you "
-        "complete more work. Reopen it and check the required names and contents before finishing."
+        f"\nDeliver {target}. Create {ready} for finished archive members only. "
+        "Use the required member paths under it. Build files elsewhere and move them "
+        "into this folder atomically. Keep working notes, raw extracts and drafts outside it. "
+        "The harness can package this folder if the ZIP is missing. Update your ZIP "
+        "atomically and check its contents before finishing. "
+        f"Maintain a short {scratch}/progress.md with source references, computed values, "
+        "scripts and outstanding work. Resume from it after context compaction. "
+        "Use filtered extracts, not long document dumps. For life-cycle calculations, "
+        "implement a reproducible calculation for one feasible candidate first. Save a "
+        "requested output with its inputs, units, assumptions and limitations before "
+        "expanding the comparison. For specifications with a register, extract all "
+        "binding requirements first. Map each to its source and corresponding section "
+        "and clause as you draft. Reopen the workbook and reconcile the register against "
+        "the required list. Correct omissions and flag unsupported items."
     )
     check = "python3 -c " + shlex.quote(ZIP_AUDIT) + " " + shlex.quote(target)
     remaining = session.time_left()
     reserve = min(900, remaining * 0.2) if remaining is not None else 900
-    summary = await pi_starter.solve(session, note=note, reserve=reserve)
+    try:
+        summary = await pi_starter.solve(session, note=note, reserve=reserve)
+    except (RuntimeError, taskbridge.TaskError, TimeoutError) as exc:
+        summary = f"Primary pass interrupted ({type(exc).__name__})"
+        await session.log(summary)
     findings = await audit(session, session.workdir, [check])
     if not findings:
         await session.log("Delivery ZIP verified: " + target)
@@ -117,7 +166,9 @@ async def solve_archive(session, target):
         session.final_message = ""
         recovery = (
             session.instruction + "\n\nThe previous pass ended with a delivery issue: "
-            + findings[0] + "\nInspect existing work and scripts first. Package completed "
+            + findings[0] + f"\nRead {scratch}/progress.md and list {ready} first. "
+            "Prioritize producing the requested files from existing scripts and calculations. "
+            "Package completed "
             "deliverables at the exact requested path now. Recover missing work from the "
             "source documents within the remaining time. Disclose unresolved items."
             + "\nPrevious progress:\n" + summary[-1500:]
@@ -131,6 +182,13 @@ async def solve_archive(session, target):
         if not findings:
             await session.log("Delivery ZIP recovered: " + target)
             return summary
+    failures = await audit(session, session.workdir, [pack])
+    if failures:
+        await session.log("Staging failed: " + failures[0][:500])
+    findings = await audit(session, session.workdir, [check])
+    if not findings:
+        await session.log("Delivery ZIP verified after staging: " + target)
+        return summary + "\nArchive verified after recovery. Check completeness."
     await session.log("Delivery ZIP unresolved: " + findings[0][:500])
     return summary + "\nDelivery issue: " + findings[0]
 
