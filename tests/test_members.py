@@ -108,3 +108,25 @@ for label in 'ABC':
             with self.assertRaises(ValueError):
                 render_members.drawing("bad.dxf", [], [("L", 1, 2, -2, 4)])
             self.assertFalse((Path(folder) / "bad.dxf").exists())
+
+@unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("ezdxf", "openpyxl")), "needs ezdxf and openpyxl")
+class Review(unittest.IsolatedAsyncioTestCase):
+    async def test_candidate(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(render_members, "READY", Path(folder)):
+            session = Session(folder)
+            target = Path(folder) / "output.zip"
+            names = ["plan_X.dxf", "calc_X.xlsx"]
+            render_members.drawing(names[0], [("schedule", 1, 1, 1, "PLANT COC 3")], [])
+            def build(path, rows):
+                render_members.workbook(names[1], {"Water": [["Key","Value"], *rows]})
+                with ZipFile(path, "w") as z:
+                    for name in names:
+                        z.write(Path(folder) / name, name)
+            build(target, [["CyclesOfConcentration", 4]])
+            for rows, accept in [([["Other", 9]], False), ([["CyclesOfConcentration", 3]], True)]:
+                before = target.read_bytes()
+                async def fix(*args, **kwargs):
+                    build(Path(folder) / "candidate.zip", rows)
+                with patch.object(harness.pi_starter, "solve", fix):
+                    await harness.review_package(session, folder, str(target), names, "review")
+                self.assertEqual(before != target.read_bytes(), accept)

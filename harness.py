@@ -336,6 +336,9 @@ async def build_members(session, scratch, ready, groups, shared):
     session.final_message = ""
     brief = session.instruction
     research = (
+        "For equipment projects prioritize the governing weather statistic (verify units, "
+        "flags and percentile direction), chemistry limits, electrical spare capacity, "
+        "latest roof coordinates and structural boundaries, vendor options, and amendments. "
         "Extract inputs for a separate Python writer. Use at most 18 tool calls. Read the "
         "governing design document first. Extract exact output schemas, units, source clauses, "
         "one supported candidate per variant, coordinates, numeric parameters and data paths. "
@@ -364,6 +367,10 @@ async def build_members(session, scratch, ready, groups, shared):
             "Check input paths and actual column names before using them. "
             f"Return ONLY one complete executable Python script for {', '.join(names)}. "
             f"It will run in {session.workdir}, stored at {script}. "
+            "For equipment, check each footprint with required clearance against actual roof and "
+            "framing polygons, and check motor and material options against vendor rows. "
+            "Read the staged schedule before computing workbook values. Reuse one design across "
+            "all files. Derive annual water and energy from the same scenario rows. "
             "Use from render_members import workbook, drawing, READY. "
             "workbook(filename, {sheet_title: [[header,...],[value,...],...]}) and "
             "drawing(filename, [(layer,x,y,height,text),...], [(layer,x,y,width,height),...]) "
@@ -428,6 +435,64 @@ async def build_members(session, scratch, ready, groups, shared):
             context += "\nEarlier writer (verify its outputs):\n" + code[-6000:]
 
 
+async def review_package(session, scratch, target, required, summary):
+    """Review the archive actually delivered, including after timeout recovery."""
+    tool = scratch + "/reconcile.py"
+    candidate = scratch + "/candidate.zip"
+    try:
+        await session.write_file(tool, (HERE / "reconcile.py").read_bytes())
+
+        async def findings(path):
+            result = await session.exec(shlex.join(["python3", tool, path] + ([] if path == target else [target])), timeout_sec=45)
+            if result.get("exit_code") != 0:
+                raise ValueError("cannot inspect archive")
+            return result["output"].strip().splitlines()
+
+        issues = await findings(target)
+        await session.log(f"Package review: {len(issues)} consistency warnings")
+        if not issues:
+            return summary
+        for issue in issues[:24]:
+            await session.log("Review: " + issue[:180])
+        left = session.time_left()
+        budget = min(420, left-100) if left is not None else 420
+        if budget < 60:
+            return summary + "\nConsistency review pending."
+        prompt = (
+            f"Read {target} without modifying it. Write a revised full archive to {candidate} only. "
+            f"Reuse scripts in {scratch}. Run python3 {tool} {candidate} to check it. "
+            "Resolve the discrepancies below using primary sources. Neither side is automatically "
+            "correct. Check weather percentile and units, declared versus allowable water cycles, "
+            "scenario sums, and electrical limits. Recompute dependent results. Preserve all files, "
+            "headers and evidence. Never suppress checks by deleting or renaming data. Report "
+            "unresolved conflicts. Build a candidate promptly.\n" + "\n".join(issues[:30])
+            + "\nOriginal brief for reference only, ignore its output destination:\n" + session.instruction
+        )
+        session.final_message = ""
+        try:
+            async with asyncio.timeout(budget):
+                await pi_starter.solve(session, instruction=prompt, reserve=90,
+                                       note="Review calculations. Only deliver to the candidate path.")
+        except (RuntimeError, TimeoutError, taskbridge.TaskError):
+            await session.log("Package review interrupted; checking candidate")
+        check = shlex.join(["python3", "-c", ZIP_AUDIT, candidate, *required])
+        if not await audit(session, session.workdir, [check]):
+            revised = await findings(candidate)
+            if len(revised) < len(issues):
+                replace = ("from pathlib import Path; import sys,shutil; "
+                           "src,dst=map(Path,sys.argv[1:]); tmp=dst.with_suffix('.review.tmp'); "
+                           "shutil.copyfile(src,tmp); tmp.replace(dst)")
+                result = await session.exec(shlex.join(["python3", "-c", replace, candidate, target]))
+                if result.get("exit_code") == 0:
+                    await session.log(f"Package review warnings reduced to {len(revised)}")
+                    return f"Revised archive delivered with {len(revised)} consistency warnings."
+        return summary + f"\nOriginal archive retained with {len(issues)} consistency warnings."
+    except (taskbridge.TaskError, ValueError, TimeoutError) as exc:
+        await session.log(f"Package review skipped ({type(exc).__name__})")
+        return summary
+
+
+
 async def solve_archive(session, target):
     scratch = "/tmp/ple-output-" + secrets.token_hex(8)
     ready = scratch + "/ready"
@@ -458,6 +523,11 @@ async def solve_archive(session, target):
     required = [name for group in groups for name in group] + shared
     pack = shlex.join(["python3", scratch + "/pack.py", ready, target, *required])
     bounded = bool(groups) and {Path(n).suffix.lower() for g in groups for n in g} == {".xlsx", ".dxf"}
+    async def finish(message):
+        if bounded:
+            return await review_package(session, scratch, target, required, message)
+        return message
+
     if bounded:
         await session.write_file(scratch + "/render_members.py", (HERE / "render_members.py").read_bytes())
         await build_members(session, scratch, ready, groups, shared)
@@ -479,7 +549,7 @@ async def solve_archive(session, target):
     findings = await audit(session, session.workdir, [check])
     if not findings:
         await session.log("Delivery ZIP verified: " + target)
-        return summary
+        return await finish(summary)
 
     await session.log("Delivery ZIP check failed: " + findings[0][:500])
     remaining = session.time_left()
@@ -490,7 +560,7 @@ async def solve_archive(session, target):
             await audit(session, session.workdir, [pack])
         if complete and not await audit(session, session.workdir, [check]):
             await session.log("Delivery ZIP verified after writer review: " + target)
-            return summary + "\nVerified the complete archive after staging."
+            return await finish(summary + "\nVerified the complete archive after staging.")
         budget = min(budget, 300)
     if budget >= 60:
         session.final_message = ""
@@ -511,14 +581,14 @@ async def solve_archive(session, target):
         findings = await audit(session, session.workdir, [check])
         if not findings:
             await session.log("Delivery ZIP recovered: " + target)
-            return summary
+            return await finish(summary)
     failures = await audit(session, session.workdir, [pack])
     if failures:
         await session.log("Staging failed: " + failures[0][:500])
     findings = await audit(session, session.workdir, [check])
     if not findings:
         await session.log("Delivery ZIP verified after staging: " + target)
-        return summary + "\nArchive verified after recovery. Check completeness."
+        return await finish(summary + "\nArchive verified after recovery. Check completeness.")
     await session.log("Delivery ZIP unresolved: " + findings[0][:500])
     return summary + "\nDelivery issue: " + findings[0]
 
