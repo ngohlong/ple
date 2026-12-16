@@ -224,7 +224,7 @@ class Run:
 
 
 async def solve(session: taskbridge.Session, *, instruction: str | None = None,
-                note: str | None = None, reserve: float = STOP_BEFORE_SEC) -> str:
+                note: str | None = None, reserve: float = STOP_BEFORE_SEC, tools: bool = True) -> str:
   """Runs Pi on a single task and returns the final response.
 
   Creates an isolated temporary agent home, configures tools and MCP servers to
@@ -274,8 +274,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           "-ns",
           "-np",
           "-na",
-          "-e",
-          str(HERE / "task-tools.ts"),
+          *(["-e", str(HERE / "task-tools.ts")] if tools else ["--no-tools"]),
           "--provider",
           name,
           "--model",
