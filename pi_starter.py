@@ -188,6 +188,8 @@ class Run:
       )
       if text.strip():
         self.session.final_message = text.strip()
+      if message.get("stopReason") == "length":
+        await self.session.log("pi: response reached token limit")
       if message.get("stopReason") == "error":
         await self.session.log(
             f"pi: model error: {message.get('errorMessage')}"
@@ -280,7 +282,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           "--model",
           model,
           "--thinking",
-          THINKING,
+          THINKING if tools else "low",
           "--append-system-prompt",
           NOTE.format(workdir=session.workdir) if note is None else note,
       ]

@@ -15,7 +15,8 @@ class Session:
     instruction = """For P in {A, B, C}
 1. `plan_P.dxf`
 2. `calc_P.xlsx`
-3. `register.csv` columns `document,clause,requirement`"""
+3. `register.csv` columns `document,clause,requirement`
+4. `design_basis.md`"""
     final_message = ""
 
     def __init__(self, folder):
@@ -38,6 +39,17 @@ class Session:
         return dict(exit_code=run.returncode, output=run.stdout + run.stderr)
 
 
+class WriterSource(unittest.TestCase):
+    def test_fences(self):
+        for reply in ["x=1", "```python\nx=1", "Here:\n```Python3\r\nx=1\r\n```\nDone"]:
+            self.assertEqual(harness.writer_source(reply), "x=1\n")
+
+    def test_reject(self):
+        for reply in ["", "(pi stopped without a final message)", "```python\nx=(", "# todo", "return 1"]:
+            with self.assertRaises(ValueError):
+                harness.writer_source(reply)
+
+
 @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("ezdxf", "openpyxl")), "needs ezdxf and openpyxl")
 class Members(unittest.IsolatedAsyncioTestCase):
     async def test_recovery(self):
@@ -57,13 +69,18 @@ class Members(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("source-example", instruction)
                 attempts.append(1)
                 if len(attempts) == 1:
-                    return "raise ValueError('bad script')"
+                    return "(pi stopped without a final message)"
                 if len(attempts) == 2:
+                    return "raise ValueError('bad script')"
+                if len(attempts) == 3:
                     self.assertIn("bad script", instruction)
-                    return """from render_members import drawing
+                    return """```python
+from render_members import drawing
 for label in 'ABC':
     drawing('plan_'+label+'.dxf',[('notes',0,1,2,label)],[('roof',1,2,3,4)])"""
-                return """from render_members import workbook
+                self.assertIn("Also write ['design_basis.md']", instruction)
+                return """from render_members import workbook, READY
+(READY / 'design_basis.md').write_text('Synthetic example for A, B, C')
 for label in 'ABC':
     workbook('calc_'+label+'.xlsx',{'Cost':[['name','cost'],[label,42]]})"""
 
@@ -72,9 +89,12 @@ for label in 'ABC':
             with patch.object(harness.secrets, "token_hex", return_value=Path(folder).name), \
                  patch.object(harness.pi_starter, "solve", fake):
                 await harness.solve_archive(session, str(target))
-            self.assertEqual(len(attempts), 3)
+            self.assertEqual(len(attempts), 4)
+            self.assertTrue(any("rejected before execution" in e for e in session.events))
+            self.assertFalse(any("SyntaxError" in e for e in session.events))
             with ZipFile(target) as archive:
-                self.assertEqual(len(archive.namelist()), 7)
+                self.assertEqual(len(archive.namelist()), 8)
+                self.assertIn(b"Synthetic", archive.read("design_basis.md"))
                 self.assertIsNone(archive.testzip())
                 self.assertIn(b"D,1,Example", archive.read("register.csv"))
 
