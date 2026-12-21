@@ -1,14 +1,18 @@
 # PLE engineering agent
 
-This is the team's competition entry branch for Physical-Engineering's Last Exam. The fork's main branch contains the official evaluation kit. This entry uses the Pi starter at commit `22c26a93a9e4974b16e4351faab0e860ff9fb24f` and selects the sponsored Claude Opus 5.5 model.
+This is the team's competition entry branch for Physical-Engineering's Last Exam. The fork's main branch contains the official evaluation kit. This entry uses the Pi starter at commit `22c26a93a9e4974b16e4351faab0e860ff9fb24f` and selects `openai-compatible/qwen4-35b-a3b` in `submission.yaml`. Local evaluations pass the model endpoint with `--model-base-url`.
 
 ## Drawing quantities and cost
 
 Tasks with drawing and takeoff language get a separate counting pass. The reviewer receives the original task in a fresh Pi session and is instructed to work only from source drawings. It returns counts by sheet and item. The harness holds these counts outside the task container while the main agent prepares the deliverable. This prevents the main prompt from including the reviewer's numbers. Both sessions share the underlying task files; read-only behavior by the reviewer is prompted.
 
-The main agent creates the requested engineering package and exports an evidence ledger, source prices, and line items from the reopened deliverable. Python checks scope-adjusted counts, repeated physical IDs, catalog prices and line extensions. A second comparison checks observed quantities against the independent counts. The agent gets one repair pass when checks fail and time permits. Both comparisons run again after that pass. Other tasks follow the original Pi workflow. Reviewer timeout is capped at the smaller of 10 minutes and 15% of remaining time. An unavailable count falls back to the ledger audit.
+The main agent creates the requested engineering package and exports an evidence ledger, source prices, and line items from the reopened deliverable. Python checks scope-adjusted counts, repeated physical IDs, catalog prices and line extensions. A second comparison checks observed quantities against the independent counts. The agent gets one repair pass when checks fail and time permits. Both comparisons run again after that pass. Reviewer timeout is capped at the smaller of 10 minutes and 15% of remaining time. An unavailable count falls back to the ledger audit.
 
 The same model handles both passes, so both can miss an illegible symbol. Catalog aliases and sheets that show the same physical object require review before changing quantities. The pilot assumes per-device pricing and compares normalized costs in the same currency and unit basis.
+
+## Archive review
+
+Outside drawing takeoffs, the harness routes tasks with a single explicit `submission.zip` destination inside the work directory to the archive workflow. Remaining tasks follow the original Pi workflow. Archive review matches DXF drawings and XLSX workbooks by filename suffix. A revision must preserve existing unique pairs, retain tracked fields and scenario rows, and reduce consistency warnings. See the [Kaggle writeup draft](KAGGLE_WRITEUP.md).
 
 ## Local verification
 
