@@ -122,7 +122,10 @@ with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
 try:
     with ZipFile(temp, "w", ZIP_DEFLATED) as archive:
         staged = {file.relative_to(ready).as_posix(): file for file in files}
-        if target.exists():
+        if target.is_file() and target.stat().st_size == 0:
+            if not required <= staged.keys():
+                sys.exit("Incomplete staging for empty ZIP")
+        elif target.exists():
             with ZipFile(target) as previous:
                 for item in previous.infolist():
                     if item.file_size and not item.is_dir():
@@ -372,6 +375,8 @@ async def build_members(session, scratch, ready, groups, shared):
             "Read the staged schedule before computing workbook values. Reuse one design across "
             "all files. Derive annual water and energy from the same scenario rows. "
             "Use from render_members import workbook, drawing, READY. "
+            "Pass only the bare filename string to workbook and drawing, never a path. "
+            "These helpers add READY themselves. "
             "workbook(filename, {sheet_title: [[header,...],[value,...],...]}) and "
             "drawing(filename, [(layer,x,y,height,text),...], [(layer,x,y,width,height),...]) "
             "save and reopen each file automatically. Use actual required layers and coordinates. "
