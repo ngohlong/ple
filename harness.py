@@ -122,7 +122,10 @@ with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
 try:
     with ZipFile(temp, "w", ZIP_DEFLATED) as archive:
         staged = {file.relative_to(ready).as_posix(): file for file in files}
-        if target.exists():
+        if target.is_file() and target.stat().st_size == 0:
+            if not required <= staged.keys():
+                sys.exit("Incomplete staging for empty ZIP")
+        elif target.exists():
             with ZipFile(target) as previous:
                 for item in previous.infolist():
                     if item.file_size and not item.is_dir():
