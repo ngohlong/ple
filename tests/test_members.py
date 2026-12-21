@@ -2,6 +2,7 @@ import importlib.util
 import shutil
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,26 @@ class Session:
     async def exec(self, command, timeout_sec=120):
         run = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=timeout_sec)
         return dict(exit_code=run.returncode, output=run.stdout + run.stderr)
+
+
+class ArchiveRecovery(unittest.TestCase):
+    def test_empty_target_requires_complete_staging(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "submission.zip"
+            target.touch()
+            ready = Path(folder) / "ready"
+            ready.mkdir()
+            (ready / "plan.dxf").write_bytes(b"plan")
+            command = [sys.executable, "-c", harness.PACK_READY, str(ready), str(target),
+                       "plan.dxf", "calc.xlsx"]
+            partial = subprocess.run(command, capture_output=True, text=True)
+            self.assertIn('Incomplete staging for empty ZIP', partial.stderr)
+            self.assertEqual(target.read_bytes(), b"")
+            (ready / "calc.xlsx").write_bytes(b"calc")
+            subprocess.run(command, check=True)
+            with ZipFile(target) as archive:
+                self.assertEqual(archive.read("plan.dxf"), b"plan")
+                self.assertEqual(archive.read("calc.xlsx"), b"calc")
 
 
 class WriterSource(unittest.TestCase):
