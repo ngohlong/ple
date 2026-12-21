@@ -123,6 +123,18 @@ class Review(unittest.IsolatedAsyncioTestCase):
                     for name in names:
                         z.write(Path(folder) / name, name)
             build(target, [["CyclesOfConcentration", 4]])
+
+            async def add_duplicate(*args, **kwargs):
+                candidate = Path(folder) / "candidate.zip"
+                shutil.copyfile(target, candidate)
+                with ZipFile(candidate, "a") as z:
+                    z.write(Path(folder) / names[1], "backup_X.xlsx")
+
+            before = target.read_bytes()
+            with patch.object(harness.pi_starter, "solve", add_duplicate):
+                await harness.review_package(session, folder, str(target), names, "review")
+            self.assertEqual(target.read_bytes(), before)
+
             for rows, accept in [([["Other", 9]], False), ([["CyclesOfConcentration", 3]], True)]:
                 before = target.read_bytes()
                 async def fix(*args, **kwargs):
