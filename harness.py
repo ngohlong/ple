@@ -4,6 +4,7 @@ import asyncio
 import base64
 import csv
 import io
+import json
 from pathlib import Path
 import re
 import secrets
@@ -12,6 +13,7 @@ import shlex
 import pi_starter
 import taskbridge
 from coverage_check import parse_count
+from render_members import scenario_rules
 
 HERE = Path(__file__).resolve().parent
 TAKEOFF = re.compile(r"\btake[\s-]?off\b|\bbill of materials\b", re.I)
@@ -536,6 +538,13 @@ async def solve_archive(session, target):
     if bounded:
         await session.write_file(scratch + "/render_members.py", (HERE / "render_members.py").read_bytes())
         await build_members(session, scratch, ready, groups, shared)
+        rules = scenario_rules(session.instruction)
+        if rules:
+            books = [n for n in required if n.lower().endswith(".xlsx")]
+            command = shlex.join(["python3", "render_members.py", json.dumps(rules), *books])
+            for finding in await audit(session, scratch, [command]):
+                await session.log("Staged workbook review: " + finding)
+                note += "\nCheck the staged scenario tables against the brief before packaging.\n" + finding
         note += (f" Review {scratch}/sources.txt and build_*.py first. Run and fix those scripts, "
                  f"check the calculations and package the updated {ready} into {target}. "
                  "Required: " + ", ".join(required))

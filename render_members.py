@@ -1,7 +1,8 @@
 """Small output helpers for scripts running inside the task container."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from math import isfinite
+from math import fsum, isfinite
+import re
 
 READY = Path(__file__).parent / "ready"
 
@@ -67,3 +68,65 @@ def drawing(name, texts, rectangles):
         if not len(check.modelspace()) or check.audit().has_errors:
             raise ValueError("empty or invalid drawing")
     publish(name, ".dxf", build)
+
+
+def scenario_rules(brief):
+    """Read minimum row counts from named workbook sheets in the brief."""
+    tolerance = re.search(r"hours summing to the year within (\d+(?:\.\d+)?)\s*%", brief, re.I)
+    rules = []
+    for line in brief.splitlines():
+        sheet = re.match(r"\s*\|\s*`([^`]+)`\s*\|", line)
+        minimum = re.search(r"at least (\d+) rows\b", line, re.I)
+        if sheet and minimum and "`Hours`" in line:
+            annual = re.search(r"summing to the year\b", line, re.I)
+            fraction = float(tolerance[1]) / 100 if annual and tolerance else None
+            rules.append((sheet[1], int(minimum[1]), fraction))
+    return rules
+
+
+def scenario_issues(rows, minimum, tolerance):
+    header = next(rows, ())
+    if "Hours" not in header:
+        return ["Missing Hours column"]
+    column = header.index("Hours")
+    hours = [row[column] if column < len(row) else None for row in rows
+             if any(value is not None for value in row)]
+    issues = []
+    if len(hours) < minimum:
+        issues.append(f"{len(hours)} rows, need at least {minimum}")
+    if any(type(h) not in (int, float) or not isfinite(h) or h < 0 for h in hours):
+        issues.append("Hours must be finite nonnegative numbers")
+    elif tolerance is not None:
+        total = fsum(hours)
+        # The brief may leave the calendar year to a separate design document.
+        if not 365 * 24 * (1 - tolerance) <= total <= 366 * 24 * (1 + tolerance):
+            issues.append(f"{total:g} hours outside annual range, check the specified year")
+    return issues
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    from zipfile import BadZipFile
+    from openpyxl import load_workbook
+
+    rules = json.loads(sys.argv[1])
+    findings = []
+    for name in sys.argv[2:]:
+        path = READY / name
+        if not path.is_file():
+            continue
+        try:
+            book = load_workbook(path, read_only=True, data_only=True)
+        except (BadZipFile, OSError, ValueError, KeyError):
+            findings.append(f"{name}: cannot open workbook")
+            continue
+        try:
+            for sheet, minimum, tolerance in rules:
+                if sheet in book.sheetnames:
+                    for issue in scenario_issues(book[sheet].values, minimum, tolerance):
+                        findings.append(f"{name} / {sheet}: {issue}")
+        finally:
+            book.close()
+    if findings:
+        sys.exit("\n".join(findings))
