@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-21T03:30:24Z",
+  "harness": {
+    "name": "takeoff-verified",
+    "model_api": "openai-compatible/qwen4-35b-a3b",
+    "tree": "4b6dc6fa3b3ca6e0340acc7dbe911031de9f658c8adf714cc76ed049362fa2a4",
+    "files": {
+      ".github/workflows/validate-entry.yml": "100644 4605eea2313a1a6ce36b27db6a92ef25626f37fc",
+      ".gitignore": "100644 1a2ae084a5df244267a31bcc1b93e21935a0c76e",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 872631436719a3cedf8d942fa33420740e0f8a67",
+      "audit_takeoff.py": "100644 e8bfc687cd177077607a386a42e8f3a6fd45808a",
+      "coverage_check.py": "100644 b1be64380e7fe8b3850c8cbef12dc88dfac35d64",
+      "harness.py": "100644 a2d2b8926a871e5de79bc60ddb00a10ae39b0292",
+      "package-lock.json": "100644 5dba6d2880e4966fca650af70db1c7345d14d20b",
+      "package.json": "100644 701346d5e2e0f3fe4eee265d535319c0b8f634c5",
+      "pi_starter.py": "100644 1279db58a6ba68d4308d0ddfd723c41e463082f5",
+      "render_members.py": "100644 4ffab8c4ae078a99684770e7b7931d2d2fc664d0",
+      "requirements.txt": "100644 7bc03d775075fc452cc88d8aa6292087dd8eec65",
+      "serve.py": "100644 a0b209c2c38dc8204a48d1eb9e48b123f646707f",
+      "submission.yaml": "100644 b1a9de4c709656e6c42f3f5cf49d2eaa7ebb4a04",
+      "task-tools.ts": "100644 f0f8e7043d3d4c56e8c473b6af0686145706811b",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
+      "tests/pilot.py": "100644 4d7ab803c593f835ac175246b757c4e98f3539a2",
+      "tests/test_coverage.py": "100644 700ca08cd4901ba95655fb7e3ae631b6dd565248",
+      "tests/test_members.py": "100644 7ce3d6507b8a7cb5ceffd888ba8692f1c68b740a"
+    },
+    "commit": "5dc7cd3b8eec49e23230dbdf3561c96f2542ccf7",
+    "dirty": false
+  },
+  "tasks": {
+    "data-hall-device-takeoff": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "results-qwen4-3cf4e19-20261208-104449",
+      "trial": "data-hall-device-takeoff__RNJcqSo",
+      "ended": "ok",
+      "reward": 0.191304,
+      "tree": "790df5c505fe80c533b2c2e974348330f6e8ffc5f1d28db53b11a85edef6826c",
+      "files": {
+        "filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip": "3ab8250b13d81bd247410fed7dbf6edb13bef673"
+      },
+      "final_message": "c27c0fc87cee94af79c9d83e520300e0305bef4b",
+      "deleted": [],
+      "skipped": []
+    },
+    "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "results-qwen4-842c477-20261214-101602",
+      "trial": "wind-diaphragm-shear__fF6tVcU",
+      "ended": "ok",
+      "reward": 0.152381,
+      "tree": "cd1a28859630cebb4ef48eab9c9171e81079f9872e1bb65e7947b6b0eac07479",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "7879d3edbee93aa72fa0dba0453af419da1051ee"
+      },
+      "final_message": "0df3cfa29569b39344b7bbf6dd7e71993de414df",
+      "deleted": [],
+      "skipped": []
+    },
+    "division-26-specifications": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "results-qwen4-2a5a443-20261215-093731",
+      "trial": "division-26-specifications__SGYVZtv",
+      "ended": "ok",
+      "reward": 0.211766,
+      "tree": "9bb4e29715e7dda1d889aac5526f6bcc9222b807bd2063f3056ef8fc58ea6c10",
+      "files": {
+        "filesystem/final_batch4__electrical_task8_electrical_specs__blind/output/submission.zip": "5098da24eb33406c783316952c43806b1636d83a"
+      },
+      "final_message": "87aa81f1c2a34110d454821c67922f8a84c5f59f",
+      "deleted": [],
+      "skipped": []
+    },
+    "heat-rejection-life-cycle-cost": {
+      "run": "results-qwen4-5dc7cd3-20261216-151523",
+      "trial": "heat-rejection-life-cycle-cost__Xexu7ty",
+      "ended": "ok",
+      "reward": 0.135714,
+      "tree": "4b6dc6fa3b3ca6e0340acc7dbe911031de9f658c8adf714cc76ed049362fa2a4",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip": "bdf849fa8240fa54f87b9d2305c09327d4d07b81"
+      },
+      "final_message": "5db038801b87914c89778dcd1f62493732a20616",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}

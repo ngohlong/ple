@@ -1,6 +1,6 @@
 # PLE engineering agent
 
-This is the team's competition entry branch for Physical-Engineering's Last Exam. The fork's main branch contains the official evaluation kit. This entry uses the Pi starter at commit `22c26a93a9e4974b16e4351faab0e860ff9fb24f` and selects `openai-compatible/qwen4-35b-a3b` in `submission.yaml`. Local evaluations pass the model endpoint with `--model-base-url`.
+This is the team's competition entry branch for Physical-Engineering's Last Exam. The fork's main branch contains the official evaluation kit. This entry uses the Pi starter at commit `22c26a93a9e4974b16e4351faab0e860ff9fb24f` and selects `google-cloud/claude-opus-5-5` for competition evaluation. The four archived development outputs come from earlier local Qwen4 pilots. See the writeup for the exact scope and limitations.
 
 ## Drawing quantities and cost
 
@@ -12,7 +12,7 @@ The same model handles both passes, so both can miss an illegible symbol. Catalo
 
 ## Archive review
 
-Outside drawing takeoffs, the harness routes tasks with a single explicit `submission.zip` destination inside the work directory to the archive workflow. Remaining tasks follow the original Pi workflow. Archive review matches DXF drawings and XLSX workbooks by filename suffix. A revision must preserve existing unique pairs, retain tracked fields and scenario rows, and reduce consistency warnings. See the [Kaggle writeup draft](KAGGLE_WRITEUP.md).
+Outside drawing takeoffs, the harness routes tasks with a single explicit `submission.zip` destination inside the work directory to the archive workflow. Remaining tasks follow the original Pi workflow. Archive review matches DXF drawings and XLSX workbooks by filename suffix. A revision must preserve existing unique pairs, retain tracked fields and scenario rows, and reduce consistency warnings. See the [Kaggle writeup](KAGGLE_WRITEUP.md).
 
 ## Local verification
 

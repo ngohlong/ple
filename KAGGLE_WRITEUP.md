@@ -1,19 +1,93 @@
-# Checking engineering deliverables against their sources
+# Eight files, one water balance that didn’t add up
 
-A workbook can balance even when an entire device is missing. If the evidence ledger and bill of materials omit the same device, every line extension can still be correct.
+Our agent delivered all eight files for a cooling tower replacement in 30 minutes. Its local score was **0.135714 out of 1**. One workbook reported 3.6 million gallons of annual makeup water. Its own operating scenarios implied 8.2 million.
 
-## Drawing takeoffs
+We found two places to intervene. Test each calculation as soon as its workbook exists. Then test the relationships between files when the package is complete. Our harness originally waited for the whole package before checking those relationships. The next run showed exactly what that decision cost us.
 
-A fresh Pi session counts devices from source drawings. We withhold the tally until the main session finishes its first full solution. Python checks repeated IDs, scope, prices and line extensions. When available, the separate tally provides a second check on quantities. If time permits, the agent revisits the drawings and gets one repair pass. We rerun the checks on the revision.
+## Start with a number an engineer can challenge
 
-Both sessions use the same model and share task files. Both can miss the same symbol. A disagreement prompts a source check because multiple drawings can depict one device.
+Cooling towers lose water through evaporation, drift and deliberate discharge. The replacement supply is called makeup water. Its annual volume affects both the water bill and the comparison between equipment options.
 
-## Archive review
+An engineer reviewing the design could ask a question before opening a vendor catalog. Does the annual volume equal the sum of the individual operating periods? For each period, multiply makeup flow in gallons per minute by hours and by 60. Divide the sum by 1,000 to report thousands of gallons (kgal).
 
-For supported ZIP submissions, we check that required files exist and contain data. For uniquely matched DXF and XLSX files, we compare recognized plant schedule values with workbook entries. We also recompute annual energy from scenario hours and power. A candidate must pass archive checks, preserve tracked coverage and reduce warnings before replacement.
+We reopened the three calculation workbooks from pilot `5dc7cd3` and summed all 180 rows in each OffDesign sheet.
 
-At the [pilot revision](https://github.com/ngohlong/ple/tree/38bef463cb86ab911292b0accc467ae1aaff83cc), adding another workbook with the same suffix can make a pair ambiguous. That can hide a discrepancy. The revised checker records every uniquely matched pair before review. It rejects a candidate if any original pair becomes ambiguous or disappears. A regression case adds a second workbook while leaving the original discrepancy intact.
+| Plant | Reported kgal | Recomputed kgal | Difference |
+|---|---:|---:|---:|
+| ANNEX | 10,138.8 | 10,663.0 | +524.2 |
+| CUP | 10,138.8 | 10,649.8 | +511.0 |
+| LAB | 3,600.1 | 8,197.4 | +4,597.3 |
 
-## Evaluation
+LAB’s discrepancy alone exceeds its entire reported annual volume. This check identifies a conflict. It cannot establish which input is correct.
 
-The local pilot configuration specifies `qwen4-35b-a3b`. The synthetic omission example demonstrates a failure mode. For the 29-task comparison, use the same model, dataset revision and time budget for the Pi starter and revised harness. Report paired rewards, missing deliverables and timeouts separately. The full benchmark score remains unverified.
+A design reviewer would trace the weather basis to the governing requirement, check equipment limits, then propagate any correction through water use, energy and life-cycle cost. The agent put 78°F on the drawings and 43°F in the workbooks for design wet-bulb temperature, a measure of cooling potential. Copying either value across both documents would clear a consistency warning without resolving the source question.
+
+## How the harness works
+
+![Six stages from reading the brief through archive review](figures/01-architecture.png)
+
+The harness builds on the [Pi starter](https://github.com/physical-engineerings-last-exam/submission-template/tree/22c26a93a9e4974b16e4351faab0e860ff9fb24f). It communicates through the evaluation kit’s task bridge. The brief determines the workflow.
+
+For repeated drawing and workbook packages, a bounded research pass retains excerpts even if it times out. Writers generate Python scripts with tool calls disabled. The harness checks syntax before execution. Helpers reopen files before moving them into a staging folder. If delivery fails, the harness can package completed work from that folder.
+
+For supported drawing takeoffs, a fresh session counts devices. We withhold that tally while the main session builds the deliverable. A ledger can balance when both the ledger and the bill of materials omit the same device. A second count can expose that omission, although both sessions share the model and source files.
+
+## A controlled failure
+
+We made two temporary copies of the eight-file package. We omitted only the LAB drawing from one copy and rebuilt both ZIPs. We ran the same archive checker twice on each copy, changing only whether it received the list of required files.
+
+| Package | Integrity check alone | Integrity plus eight required names |
+|---|---|---|
+| Original contents | Pass | Pass |
+| LAB drawing omitted | Pass | Fail, missing CT_SCHEDULE_LAB.dxf |
+
+The stronger check detected the omission without a model call. It still accepted the original package with the water discrepancy. The two checks answer different questions.
+
+## Where the time went
+
+![Local score against elapsed minutes for eight heat-rejection pilots](figures/02-compute.png)
+
+Four runs illustrate how the failure moved through the workflow. Each used the same heat-rejection task and local model.
+
+| Revision | Minutes | Input tokens | Output tokens | Files | Score |
+|---|---:|---:|---:|---:|---:|
+| e6914ca | 119.7 | 40,338,696 | 465,152 | 0/8 | 0 |
+| d6fe284 | 28.6 | 8,678,760 | 242,708 | 1/8 | 0 |
+| 5dc7cd3 | 30.2 | 12,205,102 | 144,502 | 8/8 | 0.135714 |
+| 38bef46 | 29.4 | 13,673,647 | 145,973 | 5/8 | 0 |
+
+The first run was still reading references during recovery. The second bounded research, but the writers passed missing-response messages and Markdown fences to Python. Only the register survived. After response validation and retries, the third run produced all eight files with help from recovery.
+
+In the fourth run, the drawing writer referenced an undefined variable, violated the filename contract on retry, then returned an unterminated string. The workbook writer recovered. Both the primary pass and ZIP recovery timed out. All three drawings were missing, so the new paired reviewer never ran.
+
+Yet the workbooks already contained a detectable failure. Each had 20 scenarios against a minimum of 40. Each represented **9,989 hours**, exceeding a 365-day year by 1,229 hours. The next check to move earlier is a comparison of row count and total duration against the brief, before waiting for drawings.
+
+The longest run took nearly four times as long as the complete delivery. Revisions changed, and input counts include cached tokens. Elapsed time is a compute proxy. These observations cannot establish dollar cost, a scaling plateau or a causal effect of a larger budget.
+
+## Coverage and reproducibility
+
+![Four tasks with pilot evidence, 25 unmeasured, and counts of zero and positive scores](figures/03-coverage.png)
+
+Across 25 pilot directories, 28 attempts received measurements. Seven scored above zero, 21 scored zero and one additional attempt never ran. Both launches of the 29-task suite exhausted disk space during setup. Neither yielded a benchmark score.
+
+The kit imported one selected positive example per task from earlier runs. These are the highest observed local scores, selected retrospectively. Selection favors tasks with more attempts. The [manifest](artifacts/manifest.json) records each run’s provenance.
+
+| Task | Measured attempts | Archived revision | Local score |
+|---|---:|---|---:|
+| Device takeoff | 16 | 3cf4e19 | 0.191304 |
+| Division 26 specifications | 3 | 2a5a443 | 0.211766 |
+| Heat rejection | 8 | 5dc7cd3 | 0.135714 |
+| Wind diaphragm shear | 1 | 842c477 | 0.152381 |
+
+The takeoff export used dataset revision `9ca4de83`. The other three used `cff3e546`. The kit reports four usable exports and 25 missing tasks. Missing tasks count as zero under the [artifact rules](https://github.com/ngohlong/ple/blob/5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2/docs/artifacts.md). The harness has changed since these runs.
+
+| Model | Role | Evidence |
+|---|---|---|
+| Qwen4-35B-A3B via vLLM | Local agent and configured judge | Four development tasks across revisions |
+| Claude Opus 5.5 | Sponsored competition configuration | No measured run here |
+
+Using the same model for generation and rubric judging can introduce bias. We have no matched cross-model result. A fair comparison would hold the harness, task revision and time budget fixed, and record missing deliveries alongside paired scores.
+
+The current code clarifies bare filenames for writers, protects unique drawing and workbook pairs during revision, and recovers empty archives only from complete staging. The clearest lesson came from the five-file failure. A missing drawing should delay a drawing comparison. It should never delay counting the hours in a workbook.
+
+*Writeup and figures licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
