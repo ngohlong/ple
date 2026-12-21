@@ -66,18 +66,23 @@ def compare(label, drawing, book):
     return issues
 
 
+def comparable_pairs(archive):
+    pairs = {}
+    for name in archive.namelist():
+        member = Path(name)
+        ext = member.suffix.lower()
+        if ext in {".dxf", ".xlsx"}:
+            label = member.stem.rsplit("_", 1)[-1].upper()
+            pairs.setdefault(label, {}).setdefault(ext, []).append(name)
+    for label, files in pairs.items():
+        if all(len(files.get(ext, [])) == 1 for ext in (".dxf", ".xlsx")):
+            yield label, files[".dxf"][0], files[".xlsx"][0]
+
+
 def inspect(path):
     with ZipFile(path) as archive:
-        pairs = {}
-        for name in archive.namelist():
-            member = Path(name)
-            ext = member.suffix.lower()
-            if ext in {".dxf", ".xlsx"}:
-                label = member.stem.rsplit("_", 1)[-1].upper()
-                pairs.setdefault(label, {}).setdefault(ext, []).append(name)
-        for label, files in pairs.items():
-            if all(len(files.get(ext, [])) == 1 for ext in (".dxf", ".xlsx")):
-                yield from compare(label, archive.read(files[".dxf"][0]), archive.read(files[".xlsx"][0]))
+        for label, drawing, book in comparable_pairs(archive):
+            yield from compare(label, archive.read(drawing), archive.read(book))
 
 
 def coverage(path):
@@ -87,6 +92,7 @@ def coverage(path):
 
     fields = set()
     with ZipFile(path) as archive:
+        fields.update(comparable_pairs(archive))
         for name in archive.namelist():
             if name.lower().endswith(".xlsx"):
                 book = load_workbook(BytesIO(archive.read(name)), read_only=True, data_only=True)
@@ -115,6 +121,6 @@ def coverage(path):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and coverage(sys.argv[2]) - coverage(sys.argv[1]):
-        sys.exit("candidate drops existing fields or scenario rows")
+        sys.exit("candidate drops comparable pairs, fields or scenario rows")
     for finding in inspect(sys.argv[1]):
         print(finding)
