@@ -180,7 +180,8 @@ class Run:
     """
     kind, message = event.get("type"), event.get("message") or {}
     if kind == "message_end" and message.get("role") == "assistant":
-      self.replies += 1
+      if message.get("stopReason") != "error":
+        self.replies += 1
       text = "\n".join(
           b.get("text", "")
           for b in message.get("content") or []
