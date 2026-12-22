@@ -88,6 +88,14 @@ The takeoff export used dataset revision `9ca4de83`. The other three used `cff3e
 
 Using the same model for generation and rubric judging can introduce bias. We have no matched cross-model result. A fair comparison would hold the harness, task revision and time budget fixed, and record missing deliveries alongside paired scores.
 
+## Follow-up on delivery failures
+
+On 22 December, we reviewed a separate local Qwen4-35B-A3B run at `50d27b6` on dataset `cff3e546`. Infrastructure failures left six of 29 tasks unresolved. Of the 23 measured tasks, ten earned partial credit, three scored zero with files, and ten produced empty exports. The measured mean was 0.151129. This sample excludes the six unresolved tasks.
+
+Empty exports consumed 13,238 seconds, or 45.4% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
+
+The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass and reduced reasoning effort during early delivery. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
+
 The current code clarifies bare filenames for writers, protects unique drawing and workbook pairs during revision, and recovers empty archives only from complete staging. The clearest lesson came from the five-file failure. A missing drawing should delay a drawing comparison. It should never delay counting the hours in a workbook.
 
 *Writeup and figures licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*

@@ -67,7 +67,8 @@ FIRST_PASS = """Make an early, usable delivery before extended drawing analysis.
 the task and identify the exact output location, required formats, and contents.
 Use a small set of verified source observations to create the actual requested files.
 Clearly mark unfinished quantities as unknown. Save and reopen the package now,
-record its path in {scratch}/delivery.path, and end this pass. A later pass will
+record the final deliverable's absolute path on one line in {scratch}/delivery.path
+(use the archive itself if requested), and end this pass. A later pass will
 extend the same files. Do not spend this pass running a full-plan census."""
 
 
@@ -635,14 +636,16 @@ async def solve(session):
         finally:
             session.final_message = ""
 
-    main_note = pi_starter.NOTE.format(workdir=session.workdir) + "\n" + MAIN_NOTE.format(scratch=scratch)
+    base_note = pi_starter.NOTE.format(workdir=session.workdir)
+    main_note = base_note + "\n" + MAIN_NOTE.format(scratch=scratch)
     delivery_check = "python3 -c " + shlex.quote(CHECK_DELIVERY)
     remaining = session.time_left()
     checkpoint_budget = min(600, remaining * 0.15) if remaining is not None else 600
     if checkpoint_budget >= 30:
         try:
             async with asyncio.timeout(checkpoint_budget):
-                await pi_starter.solve(session, note=main_note + "\n" + FIRST_PASS.format(scratch=scratch))
+                checkpoint = base_note + "\n" + FIRST_PASS.format(scratch=scratch)
+                await pi_starter.solve(session, note=checkpoint, thinking="low")
         except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
             await session.log(f"Early delivery pass ended ({type(exc).__name__})")
         finally:
