@@ -226,7 +226,8 @@ class Run:
 
 
 async def solve(session: taskbridge.Session, *, instruction: str | None = None,
-                note: str | None = None, reserve: float = STOP_BEFORE_SEC, tools: bool = True) -> str:
+                note: str | None = None, reserve: float = STOP_BEFORE_SEC, tools: bool = True,
+                thinking: str = THINKING) -> str:
   """Runs Pi on a single task and returns the final response.
 
   Creates an isolated temporary agent home, configures tools and MCP servers to
@@ -282,7 +283,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           "--model",
           model,
           "--thinking",
-          THINKING if tools else "low",
+          thinking if tools else "low",
           "--append-system-prompt",
           NOTE.format(workdir=session.workdir) if note is None else note,
       ]

@@ -582,14 +582,15 @@ async def solve_archive(session, target):
             session.instruction + "\n\nThe previous pass ended with a delivery issue: "
             + findings[0] + f"\nRead {scratch}/progress.md and list {ready} first. "
             "Prioritize producing the requested files from existing scripts and calculations. "
-            "Package completed "
-            "deliverables at the exact requested path now. Recover missing work from the "
+            "Use short tool calls. Save each completed file immediately and update the ZIP "
+            "at the requested path after each file. Preserve existing members. Recover missing work from the "
             "source documents within the remaining time. Disclose unresolved items."
             + "\nPrevious progress:\n" + summary[-1500:]
         )
         try:
             async with asyncio.timeout(budget):
-                summary = await pi_starter.solve(session, instruction=recovery, note=note, reserve=30)
+                summary = await pi_starter.solve(session, instruction=recovery, note=note,
+                                                 reserve=30, thinking="low")
         except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
             await session.log(f"ZIP recovery ended ({type(exc).__name__})")
         findings = await audit(session, session.workdir, [check])

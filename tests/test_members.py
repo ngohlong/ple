@@ -163,3 +163,31 @@ class Review(unittest.IsolatedAsyncioTestCase):
                 with patch.object(harness.pi_starter, "solve", fix):
                     await harness.review_package(session, folder, str(target), names, "review")
                 self.assertEqual(before != target.read_bytes(), accept)
+
+
+class RecoveryBudget(unittest.IsolatedAsyncioTestCase):
+    async def test_repair_uses_lower_effort_after_missing_zip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Session(folder)
+            session.instruction = "Create submission.zip containing the calculation."
+            target = Path(folder) / "submission.zip"
+            calls = []
+
+            async def solve(session, **kwargs):
+                calls.append(kwargs)
+                if len(calls) == 1:
+                    return "(pi stopped without a final message)"
+                with ZipFile(target, "w") as archive:
+                    archive.writestr("calculation.csv", "value\n12\n")
+                return "Recovered"
+
+            scratch = Path("/tmp/ple-output-" + Path(folder).name)
+            self.addCleanup(shutil.rmtree, scratch, True)
+            with patch.object(harness.secrets, "token_hex", return_value=Path(folder).name), \
+                 patch.object(harness.pi_starter, "solve", solve):
+                result = await harness.solve_archive(session, str(target))
+            self.assertEqual(result, "Recovered")
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("thinking", calls[0])
+            self.assertEqual(calls[1]["thinking"], "low")
+            self.assertIn("Missing deliverable", calls[1]["instruction"])
