@@ -90,9 +90,9 @@ Using the same model for generation and rubric judging can introduce bias. We ha
 
 ## Follow-up on delivery failures
 
-On 23 December, we combined the first valid measurement per task across a local Qwen4-35B-A3B run and its retries at `50d27b6` on dataset `cff3e546`. Two retries earned partial credit. One image build timed out and three services failed their health checks. Of the 25 measured tasks, twelve earned partial credit, three scored zero with files, and ten produced empty exports. The measured mean was 0.173655. Counting the four unresolved tasks as zero gives a provisional local mean of 0.149703 across all 29 tasks.
+On 23 December, we combined the first valid measurement per task across a local Qwen4-35B-A3B run and its retries at `50d27b6` on dataset `cff3e546`. Three tasks earned partial credit on retry, including the emergency spillway check (0.567568). Three other tasks failed their service health checks before the agent could start. Of the 26 measured tasks, thirteen earned partial credit, three scored zero with files, and ten produced empty exports. The measured mean was 0.188806. Counting the three unresolved tasks as zero gives a provisional local mean of 0.169274 across all 29 tasks.
 
-Empty exports consumed 13,238 seconds, or 44.7% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
+Empty exports consumed 13,238 seconds, or 44.5% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
 
 The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass and reduced reasoning effort during early delivery. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
 
