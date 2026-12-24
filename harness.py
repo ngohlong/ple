@@ -501,38 +501,108 @@ async def review_package(session, scratch, target, required, summary):
 
 
 
-REGISTER_CHECK = '''"""Print rows and structural problems of the requirement registers in a ZIP."""
-import csv, io, json, sys
-from zipfile import ZipFile
+REGISTER_CHECK = '''"""Check requirement registers in a ZIP, and merge better ones from a candidate."""
+import csv, hashlib, io, json, sys
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
 
-norm = lambda text: "".join(c for c in str(text).casefold() if c.isalnum())
-keys, rows, problems = json.loads(sys.argv[2]), 0, []
-with ZipFile(sys.argv[1]) as archive:
-    names = [n for n in archive.namelist() if "register" in n.rsplit("/", 1)[-1].casefold()]
+SOURCE = ("document", "clause", "requirement")
+norm = lambda value: "".join(c for c in str(value if value is not None else "").casefold() if c.isalnum())
+
+
+def entries(table, header):
+    """Return the distinct rows that name a document, a clause and a requirement."""
+    at = [next(i for i, cell in enumerate(header) if word in cell) for word in SOURCE]
+    found = {tuple(norm(row[i]) if i < len(row) else "" for i in at) for row in table}
+    return {row for row in found if all(row)}
+
+
+def is_header(row):
+    return all(any(word in cell for cell in row) for word in SOURCE)
+
+
+def read_csv(data, keys):
+    try:
+        table = [r for r in csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True) if any(r)]
+    except (UnicodeDecodeError, csv.Error):
+        return set(), {"cannot be parsed"}, None
+    header, problems = [norm(v) for v in table[0]] if table else [], set()
+    absent = [k for k in keys if norm(k) not in header]
+    if absent:
+        problems.add("missing columns " + ", ".join(absent))
+    if any(len(r) != len(header) for r in table):
+        problems.add("rows with a wrong number of fields")
+    if not is_header(header):
+        return set(), problems | {"no document, clause and requirement columns"}, None
+    good = [r for r in table[1:] if len(r) == len(header)]
+    if any(not all(any(word in h and norm(v) for h, v in zip(header, r)) for word in SOURCE) for r in good):
+        problems.add("rows without a document, clause or requirement")
+    return entries(good, header), problems, None
+
+
+def read_xlsx(data):
+    from openpyxl import load_workbook
+    rows, others = set(), {}
+    for sheet in load_workbook(io.BytesIO(data)):
+        table = [list(r) for r in sheet.values]
+        head = next((i for i, r in enumerate(table[:15]) if is_header([norm(v) for v in r])), None)
+        if head is None:
+            others[sheet.title] = [[str(v) for v in r] for r in table if any(v is not None for v in r)]
+        else:
+            rows |= entries(table[head+1:], [norm(v) for v in table[head]])
+    return rows, set() if rows else {"no document, clause and requirement rows"}, others
+
+
+def registers(archive, keys):
+    names = [i.filename for i in archive.infolist()]
+    if len(set(names)) != len(names):
+        sys.exit("Duplicate member paths")
+    found = {}
     for name in names:
-        data = archive.read(name)
-        if name.casefold().endswith(".csv"):
+        lower = name.casefold()
+        if lower.endswith(".csv") and "register" in lower.rsplit("/", 1)[-1]:
+            found[name] = read_csv(archive.read(name), keys)
+        elif lower.endswith(".xlsx"):
             try:
-                table = [r for r in csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True) if any(r)]
-            except (UnicodeDecodeError, csv.Error) as exc:
-                problems.append(f"{name}: cannot be parsed ({exc})")
+                result = read_xlsx(archive.read(name))
+            except Exception:
                 continue
-            header = [norm(v) for v in table[0]] if table else []
-            absent = [k for k in keys if norm(k) not in header]
-            if absent:
-                problems.append(f"{name}: missing columns " + ", ".join(absent))
-            bad = [str(i) for i, r in enumerate(table, 1) if len(r) != len(header)]
-            if bad:
-                problems.append(f"{name}: wrong number of fields in rows " + ", ".join(bad[:20]))
-            rows += max(0, len(table) - 1 - len(bad))
-        elif name.casefold().endswith(".xlsx"):
-            try:
-                from openpyxl import load_workbook
-            except ImportError:
-                continue
-            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-            rows += sum(any(v is not None for v in r) for sheet in book for r in sheet.values)
-print(json.dumps({"rows": rows, "problems": problems, "members": sorted(archive.namelist())}))
+            if result[0] or "register" in lower.rsplit("/", 1)[-1]:
+                found[name] = result
+    return found
+
+
+target, keys = Path(sys.argv[1]), json.loads(sys.argv[2])
+if len(sys.argv) == 3:
+    with ZipFile(target) as archive:
+        found = registers(archive, keys)
+    print(json.dumps({"sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+                      "rows": {n: len(r) for n, (r, _, _) in found.items()},
+                      "problems": [f"{n}: {p}" for n, (_, ps, _) in found.items() for p in sorted(ps)]}))
+    sys.exit()
+
+snapshot, digest, candidate = Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5])
+if hashlib.sha256(snapshot.read_bytes()).hexdigest() != digest:
+    sys.exit("Snapshot changed")
+swaps, counts = {}, {}
+try:
+    with ZipFile(snapshot) as old, ZipFile(candidate) as new:
+        if new.testzip() is not None:
+            sys.exit("Damaged candidate")
+        before, after = registers(old, keys), registers(new, keys)
+        for name in before.keys() & after.keys():
+            (rows, bad, rest), (rows2, bad2, rest2) = before[name], after[name]
+            better = len(rows2) > len(rows) or len(rows2) == len(rows) and len(bad2) < len(bad)
+            if better and bad2 <= bad and rest == rest2:
+                swaps[name], counts[name] = new.read(name), [len(rows), len(rows2)]
+finally:
+    # The agent may have touched the delivered file, so always rebuild it from the snapshot.
+    temp = target.with_suffix(".register.tmp")
+    with ZipFile(snapshot) as old, ZipFile(temp, "w", ZIP_DEFLATED) as merged:
+        for item in old.infolist():
+            merged.writestr(item, swaps.get(item.filename, old.read(item)))
+    temp.replace(target)
+print(json.dumps(counts))
 '''
 
 
@@ -544,28 +614,39 @@ def register_columns(instruction):
     return [key.strip() for key in found[0].split(",")] if len(found) == 1 else []
 
 
-async def complete_register(session, scratch, target, required):
-    """Extend the packaged register on a copy and keep the copy only if it is no worse."""
+async def complete_register(session, scratch, target):
+    """Extend the packaged register on a copy, then merge only better register members."""
     keys = register_columns(session.instruction)
-    left = session.time_left()
-    budget = min(900, left - 120) if left is not None else 900
-    if keys is None or budget < 120:
+    if keys is None:
         return
-    candidate = scratch + "/register.zip"
+    candidate, snapshot = scratch + "/register.zip", scratch + "/before-register.zip"
 
-    async def inspect(path):
-        result = await session.exec(shlex.join(["python3", "-c", REGISTER_CHECK, path, json.dumps(keys)]), timeout_sec=45)
+    def budget(limit, keep):
+        left = session.time_left()
+        return limit if left is None else min(limit, left - keep)
+
+    async def check(*args):
+        result = await session.exec(shlex.join(["python3", "-c", REGISTER_CHECK, target, json.dumps(keys), *args]),
+                                    timeout_sec=int(budget(45, 15)))
         if result.get("exit_code") != 0:
-            raise ValueError("cannot inspect register")
+            raise ValueError(str(result.get("output", "")).strip()[-200:] or "register check failed")
         return json.loads(result["output"])
 
     message = session.final_message
     try:
-        before = await inspect(target)
+        if budget(900, 150) < 120:
+            return
+        before = await check()
+        if not before["rows"]:
+            await session.log("Register review skipped (no readable register)")
+            return
         await session.log(f"Register review: {before['rows']} rows, {len(before['problems'])} structural problems")
+        copied = await session.exec(shlex.join(["cp", target, snapshot]))
+        if copied.get("exit_code") != 0:
+            raise ValueError("cannot copy the archive")
         prompt = (
-            f"Complete the requirements register in {target}. Do not modify that file. Write a full "
-            f"revised archive to {candidate}. Copy every other member unchanged. "
+            f"Complete the requirements register in {target}. Do not modify that file. Write a "
+            f"revised archive to {candidate}. Change only the register: {', '.join(before['rows'])}. "
             "Read each controlling document clause by clause, including tables, notes, revisions and "
             "RFI answers. Add one row for each distinct binding requirement that the deliverables "
             "apply, with its exact document, clause or table, governing value and unit, and what it "
@@ -575,29 +656,23 @@ async def complete_register(session, scratch, target, required):
             + "\n".join(before["problems"])
             + "\nOriginal brief for reference only, ignore its output destination:\n" + session.instruction
         )
+        limit = budget(900, 60)
+        if limit < 90:
+            return
         try:
-            async with asyncio.timeout(budget):
+            async with asyncio.timeout(limit):
                 await pi_starter.solve(session, instruction=prompt, reserve=90,
                                        note="Complete the register. Only deliver to the candidate path.")
         except (RuntimeError, TimeoutError, taskbridge.TaskError):
             await session.log("Register review interrupted; checking candidate")
-        if await audit(session, session.workdir, [shlex.join(["python3", "-c", ZIP_AUDIT, candidate, *required])]):
-            await session.log("Register unchanged: no valid candidate")
+        if budget(45, 15) < 10:
+            await session.log("Register unchanged: no time left")
             return
-        after = await inspect(candidate)
-        if (after["rows"] <= before["rows"] and len(after["problems"]) >= len(before["problems"])
-                or after["rows"] < before["rows"] or len(after["problems"]) > len(before["problems"])
-                or not set(before["members"]) <= set(after["members"])):
-            await session.log(f"Register unchanged: candidate has {after['rows']} rows")
-            return
-        replace = ("from pathlib import Path; import sys,shutil; "
-                   "src,dst=map(Path,sys.argv[1:]); tmp=dst.with_suffix('.register.tmp'); "
-                   "shutil.copyfile(src,tmp); tmp.replace(dst)")
-        result = await session.exec(shlex.join(["python3", "-c", replace, candidate, target]))
-        await session.log(f"Register extended to {after['rows']} rows" if result.get("exit_code") == 0
-                          else "Register unchanged: replacement failed")
+        merged = await check(snapshot, before["sha256"], candidate)
+        await session.log("Register rows before and after: " + json.dumps(merged) if merged
+                          else "Register unchanged: candidate is not better")
     except (taskbridge.TaskError, ValueError, TimeoutError) as exc:
-        await session.log(f"Register review skipped ({type(exc).__name__})")
+        await session.log(f"Register unchanged ({type(exc).__name__}: {str(exc)[:160]})")
     finally:
         session.final_message = message
 
@@ -633,7 +708,7 @@ async def solve_archive(session, target):
     pack = shlex.join(["python3", scratch + "/pack.py", ready, target, *required])
     bounded = bool(groups) and {Path(n).suffix.lower() for g in groups for n in g} == {".xlsx", ".dxf"}
     async def finish(message):
-        await complete_register(session, scratch, target, required)
+        await complete_register(session, scratch, target)
         if bounded:
             return await review_package(session, scratch, target, required, message)
         return message

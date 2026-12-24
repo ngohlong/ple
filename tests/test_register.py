@@ -1,4 +1,5 @@
 import csv
+import importlib.util
 import io
 from pathlib import Path
 import tempfile
@@ -11,63 +12,113 @@ from test_members import Session
 
 COLUMNS = ["id", "document", "clause", "requirement", "value"]
 BRIEF = "6. `constraint_register.csv` — columns `id, document, clause, requirement, value`: cite each clause."
-
-
-def package(path, rows, header=COLUMNS, extra=("plan.csv",)):
-    text = io.StringIO()
-    csv.writer(text).writerows([header, *rows])
-    with ZipFile(path, "w") as archive:
-        archive.writestr("constraint_register.csv", text.getvalue())
-        for name in extra:
-            archive.writestr(name, "x")
+NAME = "constraint_register.csv"
 
 
 def rows(count, width=5):
     return [[str(i), "Spec, Rev 3", f"3.{i}", "limit", "4"][:width] for i in range(count)]
 
 
+def table(content, header=COLUMNS):
+    text = io.StringIO()
+    csv.writer(text).writerows([header, *content])
+    return text.getvalue()
+
+
+def package(path, members):
+    with ZipFile(path, "w") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+
+
 class RegisterReview(unittest.IsolatedAsyncioTestCase):
-    async def review(self, before, candidate, brief=BRIEF):
-        """Return the member rows after a review in which the agent writes `candidate`."""
+    async def review(self, before, candidate, brief=BRIEF, damage=None, times=None):
+        """Return the delivered members after a review in which the agent writes `candidate`."""
         with tempfile.TemporaryDirectory() as folder:
             session = Session(folder)
             session.instruction, session.final_message = brief, "summary"
+            if times:
+                left = iter(times)
+                session.time_left = lambda: next(left, times[-1])
             target = Path(folder) / "submission.zip"
-            package(target, **before)
-            calls = []
+            package(target, before)
+            self.prompts, self.events = [], session.events
 
             async def fake(s, instruction="", **kwargs):
-                calls.append(instruction)
+                self.prompts.append(instruction)
                 s.final_message = "register done"
                 if candidate:
-                    package(Path(folder) / "register.zip", **candidate)
+                    package(Path(folder) / "register.zip", candidate)
+                if damage:
+                    package(target, damage)
 
             with patch.object(harness.pi_starter, "solve", fake):
-                await harness.complete_register(session, folder, str(target), [])
+                await harness.complete_register(session, folder, str(target))
             self.assertEqual(session.final_message, "summary")
             with ZipFile(target) as archive:
-                table = list(csv.reader(io.StringIO(archive.read("constraint_register.csv").decode())))
-            return len(table) - 1, table[0], calls
+                return {n: archive.read(n).decode("latin-1") for n in archive.namelist()}
 
-    async def test_longer_register_replaces_the_original(self):
-        count, _, _ = await self.review(dict(rows=rows(8)), dict(rows=rows(30)))
-        self.assertEqual(count, 30)
+    def count(self, members):
+        return len(list(csv.reader(io.StringIO(members[NAME])))) - 1
+
+    async def test_better_register_is_merged_and_other_members_are_kept(self):
+        result = await self.review([(NAME, table(rows(8))), ("plan.pdf", "good")],
+                                   [(NAME, table(rows(30))), ("plan.pdf", "broken"), ("new.txt", "x")])
+        self.assertEqual((self.count(result), result["plan.pdf"], len(result)), (30, "good", 2))
 
     async def test_wrong_header_is_reported_and_repaired(self):
-        bad = dict(rows=rows(7, 4), header=["Constraint", "Limit", "Source", "Status"])
-        count, header, calls = await self.review(bad, dict(rows=rows(7)))
-        self.assertIn("missing columns id, document, clause, requirement, value", calls[0])
-        self.assertEqual((count, header), (7, COLUMNS))
+        bad = table(rows(7, 4), ["Constraint", "Limit", "Source", "Status"])
+        result = await self.review([(NAME, bad)], [(NAME, table(rows(7)))])
+        self.assertIn("missing columns id, document, clause, requirement, value", self.prompts[0])
+        self.assertEqual(self.count(result), 7)
 
     async def test_worse_candidates_are_rejected(self):
-        for candidate in (None, dict(rows=rows(1)), dict(rows=rows(30), extra=()),
-                          dict(rows=rows(30) + [["1", "a", "b", "c", "d", "e", "f"]])):
-            count, _, _ = await self.review(dict(rows=rows(8)), candidate)
-            self.assertEqual(count, 8)
+        good = rows(8)
+        for bad in (rows(1), good + [good[0]] * 9, good + [["9", "", "", "x", "1"]] * 3,
+                    rows(30) + [["1", "a", "b", "c", "d", "e"]]):
+            result = await self.review([(NAME, table(good))], [(NAME, table(bad))])
+            self.assertEqual(self.count(result), 8)
+        result = await self.review([(NAME, table(good))], [(NAME, table(rows(30))), (NAME, table(good))])
+        self.assertEqual(self.count(result), 8)
+
+    async def test_second_register_cannot_hide_a_loss(self):
+        other = "device_register.csv"
+        result = await self.review([(NAME, table(rows(8))), (other, table(rows(8)))],
+                                   [(NAME, table(rows(2))), (other, table(rows(40)))])
+        self.assertEqual(self.count(result), 8)
+        self.assertEqual(len(result[other].splitlines()), 41)
+
+    async def test_damaged_delivery_is_restored(self):
+        for candidate in (None, [(NAME, table(rows(30)))]):
+            result = await self.review([(NAME, table(rows(8))), ("plan.pdf", "good")], candidate,
+                                       damage=[("plan.pdf", "broken")])
+            self.assertEqual((self.count(result), result["plan.pdf"]), (30 if candidate else 8, "good"))
+
+    async def test_time_is_checked_again_before_the_agent_runs(self):
+        await self.review([(NAME, table(rows(8)))], None, times=[400, 400, 100])
+        self.assertEqual(self.prompts, [])
 
     async def test_briefs_without_a_sourced_register_are_skipped(self):
-        _, _, calls = await self.review(dict(rows=rows(8)), None, brief="Close item 51 on the register.")
-        self.assertEqual(calls, [])
+        await self.review([(NAME, table(rows(8)))], None, brief="Close item 51 on the register.")
+        self.assertEqual(self.prompts, [])
+
+    @unittest.skipUnless(importlib.util.find_spec("openpyxl"), "needs openpyxl")
+    async def test_workbook_register_keeps_other_sheets(self):
+        from openpyxl import Workbook
+
+        def book(count, cost):
+            stream, work = io.BytesIO(), Workbook()
+            work.active.append(["total", cost])
+            sheet = work.create_sheet("Register")
+            for row in [["Requirements"], COLUMNS, *rows(count)]:
+                sheet.append(row)
+            work.save(stream)
+            return stream.getvalue()
+
+        for cost, expected in ((5, True), (6, False)):
+            new = book(20, cost)
+            result = await self.review([("specs.xlsx", book(8, 5))], [("specs.xlsx", new)])
+            self.assertEqual(result["specs.xlsx"] == new.decode("latin-1"), expected)
 
 
 if __name__ == "__main__":
