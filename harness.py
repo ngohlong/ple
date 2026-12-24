@@ -501,6 +501,107 @@ async def review_package(session, scratch, target, required, summary):
 
 
 
+REGISTER_CHECK = '''"""Print rows and structural problems of the requirement registers in a ZIP."""
+import csv, io, json, sys
+from zipfile import ZipFile
+
+norm = lambda text: "".join(c for c in str(text).casefold() if c.isalnum())
+keys, rows, problems = json.loads(sys.argv[2]), 0, []
+with ZipFile(sys.argv[1]) as archive:
+    names = [n for n in archive.namelist() if "register" in n.rsplit("/", 1)[-1].casefold()]
+    for name in names:
+        data = archive.read(name)
+        if name.casefold().endswith(".csv"):
+            try:
+                table = [r for r in csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True) if any(r)]
+            except (UnicodeDecodeError, csv.Error) as exc:
+                problems.append(f"{name}: cannot be parsed ({exc})")
+                continue
+            header = [norm(v) for v in table[0]] if table else []
+            absent = [k for k in keys if norm(k) not in header]
+            if absent:
+                problems.append(f"{name}: missing columns " + ", ".join(absent))
+            bad = [str(i) for i, r in enumerate(table, 1) if len(r) != len(header)]
+            if bad:
+                problems.append(f"{name}: wrong number of fields in rows " + ", ".join(bad[:20]))
+            rows += max(0, len(table) - 1 - len(bad))
+        elif name.casefold().endswith(".xlsx"):
+            try:
+                from openpyxl import load_workbook
+            except ImportError:
+                continue
+            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            rows += sum(any(v is not None for v in r) for sheet in book for r in sheet.values)
+print(json.dumps({"rows": rows, "problems": problems, "members": sorted(archive.namelist())}))
+'''
+
+
+def register_columns(instruction):
+    """Return None without a sourced requirement register, else its CSV columns if declared."""
+    if not all(re.search(word, instruction, re.I) for word in (r"register\b", r"\bclause", r"\brequirement")):
+        return None
+    found = re.findall(r"register\.csv\x60[^\n]*?\bcolumns\s*:?\s*\x60([^\x60\n]+)\x60", instruction, re.I)
+    return [key.strip() for key in found[0].split(",")] if len(found) == 1 else []
+
+
+async def complete_register(session, scratch, target, required):
+    """Extend the packaged register on a copy and keep the copy only if it is no worse."""
+    keys = register_columns(session.instruction)
+    left = session.time_left()
+    budget = min(900, left - 120) if left is not None else 900
+    if keys is None or budget < 120:
+        return
+    candidate = scratch + "/register.zip"
+
+    async def inspect(path):
+        result = await session.exec(shlex.join(["python3", "-c", REGISTER_CHECK, path, json.dumps(keys)]), timeout_sec=45)
+        if result.get("exit_code") != 0:
+            raise ValueError("cannot inspect register")
+        return json.loads(result["output"])
+
+    message = session.final_message
+    try:
+        before = await inspect(target)
+        await session.log(f"Register review: {before['rows']} rows, {len(before['problems'])} structural problems")
+        prompt = (
+            f"Complete the requirements register in {target}. Do not modify that file. Write a full "
+            f"revised archive to {candidate}. Copy every other member unchanged. "
+            "Read each controlling document clause by clause, including tables, notes, revisions and "
+            "RFI answers. Add one row for each distinct binding requirement that the deliverables "
+            "apply, with its exact document, clause or table, governing value and unit, and what it "
+            "binds. Keep correct rows. Check that each value agrees with the delivered plan. Cite only "
+            "documents in force. Leave out superseded, cancelled and rejected documents. Use the "
+            "exact columns in the brief and write CSV with a CSV library. Reopen the result.\n"
+            + "\n".join(before["problems"])
+            + "\nOriginal brief for reference only, ignore its output destination:\n" + session.instruction
+        )
+        try:
+            async with asyncio.timeout(budget):
+                await pi_starter.solve(session, instruction=prompt, reserve=90,
+                                       note="Complete the register. Only deliver to the candidate path.")
+        except (RuntimeError, TimeoutError, taskbridge.TaskError):
+            await session.log("Register review interrupted; checking candidate")
+        if await audit(session, session.workdir, [shlex.join(["python3", "-c", ZIP_AUDIT, candidate, *required])]):
+            await session.log("Register unchanged: no valid candidate")
+            return
+        after = await inspect(candidate)
+        if (after["rows"] <= before["rows"] and len(after["problems"]) >= len(before["problems"])
+                or after["rows"] < before["rows"] or len(after["problems"]) > len(before["problems"])
+                or not set(before["members"]) <= set(after["members"])):
+            await session.log(f"Register unchanged: candidate has {after['rows']} rows")
+            return
+        replace = ("from pathlib import Path; import sys,shutil; "
+                   "src,dst=map(Path,sys.argv[1:]); tmp=dst.with_suffix('.register.tmp'); "
+                   "shutil.copyfile(src,tmp); tmp.replace(dst)")
+        result = await session.exec(shlex.join(["python3", "-c", replace, candidate, target]))
+        await session.log(f"Register extended to {after['rows']} rows" if result.get("exit_code") == 0
+                          else "Register unchanged: replacement failed")
+    except (taskbridge.TaskError, ValueError, TimeoutError) as exc:
+        await session.log(f"Register review skipped ({type(exc).__name__})")
+    finally:
+        session.final_message = message
+
+
 async def solve_archive(session, target):
     scratch = "/tmp/ple-output-" + secrets.token_hex(8)
     ready = scratch + "/ready"
@@ -532,6 +633,7 @@ async def solve_archive(session, target):
     pack = shlex.join(["python3", scratch + "/pack.py", ready, target, *required])
     bounded = bool(groups) and {Path(n).suffix.lower() for g in groups for n in g} == {".xlsx", ".dxf"}
     async def finish(message):
+        await complete_register(session, scratch, target, required)
         if bounded:
             return await review_package(session, scratch, target, required, message)
         return message
