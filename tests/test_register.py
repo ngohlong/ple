@@ -82,6 +82,14 @@ class RegisterReview(unittest.IsolatedAsyncioTestCase):
         result = await self.review([(NAME, table(good))], [(NAME, table(rows(30))), (NAME, table(good))])
         self.assertEqual(self.count(result), 8)
 
+    async def test_requirement_sharing_a_clause_is_kept(self):
+        old = [["1", "A", "1", "pressure", "5"], ["2", "A", "1", "temperature", "6"]]
+        new = [old[0], ["2", "B", "2", "flow", "7"], ["3", "C", "3", "speed", "8"]]
+        result = await self.review([(NAME, table(old))], [(NAME, table(new))])
+        self.assertEqual(self.count(result), 2)
+        result = await self.review([(NAME, table(old))], [(NAME, table(old + new[1:]))])
+        self.assertEqual(self.count(result), 4)
+
     async def test_second_register_cannot_hide_a_loss(self):
         other = "device_register.csv"
         result = await self.review([(NAME, table(rows(8))), (other, table(rows(8)))],

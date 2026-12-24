@@ -576,10 +576,9 @@ def size(sheets):
     return sum(map(len, sheets.values()))
 
 
-def keeps_sources(old, new):
-    """Whether each sheet still cites every document and clause it cited before."""
-    return all({row[:2] for row in rows} <= {row[:2] for row in new.get(sheet, ())}
-               and sheet in new for sheet, rows in old.items())
+def keeps_entries(old, new):
+    """Whether each sheet still holds every sourced requirement it held before."""
+    return all(sheet in new and rows <= new[sheet] for sheet, rows in old.items())
 
 
 target, keys = Path(sys.argv[1]), json.loads(sys.argv[2])
@@ -603,7 +602,7 @@ try:
         for name in before.keys() & after.keys():
             (rows, bad, rest), (rows2, bad2, rest2) = before[name], after[name]
             better = size(rows2) > size(rows) or size(rows2) == size(rows) and len(bad2) < len(bad)
-            if better and bad2 <= bad and rest == rest2 and keeps_sources(rows, rows2):
+            if better and bad2 <= bad and rest == rest2 and keeps_entries(rows, rows2):
                 swaps[name], counts[name] = new.read(name), [size(rows), size(rows2)]
 finally:
     # The agent may have touched the delivered file, so always rebuild it from the snapshot.
@@ -660,7 +659,7 @@ async def complete_register(session, scratch, target):
             "Read each controlling document clause by clause, including tables, notes, revisions and "
             "RFI answers. Add one row for each distinct binding requirement that the deliverables "
             "apply, with its exact document, clause or table, governing value and unit, and what it "
-            "binds. Keep every existing row and its document and clause text unchanged, and name any "
+            "binds. Keep every existing row and its document, clause and requirement text unchanged, and name any "
             "row you doubt in your reply. Check that each added value agrees with the delivered plan. Cite only "
             "documents in force. Leave out superseded, cancelled and rejected documents. Use the "
             "exact columns in the brief and write CSV with a CSV library. Reopen the result.\n"
