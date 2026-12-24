@@ -75,9 +75,10 @@ GEMMA = {
 # A reply cut off at the output limit ends pi, so resume the session this often.
 MAX_RESUMES = 4
 RESUME = (
-    "Your last reply was cut off at the output limit. Continue the task from"
-    " where you stopped. Work in small steps, save partial deliverables to their"
-    " requested locations early, and keep each reply and tool call short."
+    "Your last reply was cut off at the output limit. Do not repeat the long"
+    " reasoning. If a requested deliverable is missing or empty, create a simple"
+    " valid version of it with your next tool call. Then improve it in small"
+    " steps. Keep each reply and tool call short."
 )
 FINISH = (
     "Your last reply was empty. Inspect the work that already exists and do not"
@@ -89,7 +90,10 @@ NOTE = (
     " container, whose working directory is {workdir}; it has no internet"
     " access. Read the whole instruction and the files it points to, put every"
     " deliverable exactly where and in the format the instruction asks, and"
-    " check what you wrote. When you are done, reply with a short summary of"
+    " check what you wrote. Save a simple valid version of each deliverable"
+    " early, then improve it. Move calculations into scripts instead of long"
+    " reasoning. Build a file next to its final path, check that it opens and is"
+    " not empty, then move it into place. When you are done, reply with a short summary of"
     " what you delivered and where."
 )
 
