@@ -525,7 +525,7 @@ def read_csv(data, keys):
     try:
         table = [r for r in csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True) if any(r)]
     except (UnicodeDecodeError, csv.Error):
-        return set(), {"cannot be parsed"}, None
+        return {}, {"cannot be parsed"}, None
     header, problems = [norm(v) for v in table[0]] if table else [], set()
     absent = [k for k in keys if norm(k) not in header]
     if absent:
@@ -533,24 +533,24 @@ def read_csv(data, keys):
     if any(len(r) != len(header) for r in table):
         problems.add("rows with a wrong number of fields")
     if not is_header(header):
-        return set(), problems | {"no document, clause and requirement columns"}, None
+        return {}, problems | {"no document, clause and requirement columns"}, None
     good = [r for r in table[1:] if len(r) == len(header)]
     if any(not all(any(word in h and norm(v) for h, v in zip(header, r)) for word in SOURCE) for r in good):
         problems.add("rows without a document, clause or requirement")
-    return entries(good, header), problems, None
+    return {"": entries(good, header)}, problems, None
 
 
 def read_xlsx(data):
     from openpyxl import load_workbook
-    rows, others = set(), {}
+    rows, others = {}, {}
     for sheet in load_workbook(io.BytesIO(data)):
         table = [list(r) for r in sheet.values]
         head = next((i for i, r in enumerate(table[:15]) if is_header([norm(v) for v in r])), None)
         if head is None:
             others[sheet.title] = [[str(v) for v in r] for r in table if any(v is not None for v in r)]
         else:
-            rows |= entries(table[head+1:], [norm(v) for v in table[head]])
-    return rows, set() if rows else {"no document, clause and requirement rows"}, others
+            rows[sheet.title] = entries(table[head+1:], [norm(v) for v in table[head]])
+    return rows, set() if any(rows.values()) else {"no document, clause and requirement rows"}, others
 
 
 def registers(archive, keys):
@@ -567,9 +567,19 @@ def registers(archive, keys):
                 result = read_xlsx(archive.read(name))
             except Exception:
                 continue
-            if result[0] or "register" in lower.rsplit("/", 1)[-1]:
+            if any(result[0].values()) or "register" in lower.rsplit("/", 1)[-1]:
                 found[name] = result
     return found
+
+
+def size(sheets):
+    return sum(map(len, sheets.values()))
+
+
+def keeps_sources(old, new):
+    """Whether each sheet still cites every document and clause it cited before."""
+    return all({row[:2] for row in rows} <= {row[:2] for row in new.get(sheet, ())}
+               and sheet in new for sheet, rows in old.items())
 
 
 target, keys = Path(sys.argv[1]), json.loads(sys.argv[2])
@@ -577,7 +587,7 @@ if len(sys.argv) == 3:
     with ZipFile(target) as archive:
         found = registers(archive, keys)
     print(json.dumps({"sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-                      "rows": {n: len(r) for n, (r, _, _) in found.items()},
+                      "rows": {n: size(r) for n, (r, _, _) in found.items()},
                       "problems": [f"{n}: {p}" for n, (_, ps, _) in found.items() for p in sorted(ps)]}))
     sys.exit()
 
@@ -592,9 +602,9 @@ try:
         before, after = registers(old, keys), registers(new, keys)
         for name in before.keys() & after.keys():
             (rows, bad, rest), (rows2, bad2, rest2) = before[name], after[name]
-            better = len(rows2) > len(rows) or len(rows2) == len(rows) and len(bad2) < len(bad)
-            if better and bad2 <= bad and rest == rest2:
-                swaps[name], counts[name] = new.read(name), [len(rows), len(rows2)]
+            better = size(rows2) > size(rows) or size(rows2) == size(rows) and len(bad2) < len(bad)
+            if better and bad2 <= bad and rest == rest2 and keeps_sources(rows, rows2):
+                swaps[name], counts[name] = new.read(name), [size(rows), size(rows2)]
 finally:
     # The agent may have touched the delivered file, so always rebuild it from the snapshot.
     temp = target.with_suffix(".register.tmp")
@@ -650,7 +660,8 @@ async def complete_register(session, scratch, target):
             "Read each controlling document clause by clause, including tables, notes, revisions and "
             "RFI answers. Add one row for each distinct binding requirement that the deliverables "
             "apply, with its exact document, clause or table, governing value and unit, and what it "
-            "binds. Keep correct rows. Check that each value agrees with the delivered plan. Cite only "
+            "binds. Keep every existing row and its document and clause text unchanged, and name any "
+            "row you doubt in your reply. Check that each added value agrees with the delivered plan. Cite only "
             "documents in force. Leave out superseded, cancelled and rejected documents. Use the "
             "exact columns in the brief and write CSV with a CSV library. Reopen the result.\n"
             + "\n".join(before["problems"])
@@ -661,8 +672,9 @@ async def complete_register(session, scratch, target):
             return
         try:
             async with asyncio.timeout(limit):
-                await pi_starter.solve(session, instruction=prompt, reserve=90,
-                                       note="Complete the register. Only deliver to the candidate path.")
+                reply = await pi_starter.solve(session, instruction=prompt, reserve=90,
+                                               note="Complete the register. Only deliver to the candidate path.")
+            await session.log("Register review notes: " + str(reply)[-600:])
         except (RuntimeError, TimeoutError, taskbridge.TaskError):
             await session.log("Register review interrupted; checking candidate")
         if budget(45, 15) < 10:

@@ -75,7 +75,8 @@ class RegisterReview(unittest.IsolatedAsyncioTestCase):
     async def test_worse_candidates_are_rejected(self):
         good = rows(8)
         for bad in (rows(1), good + [good[0]] * 9, good + [["9", "", "", "x", "1"]] * 3,
-                    rows(30) + [["1", "a", "b", "c", "d", "e"]]):
+                    rows(30) + [["1", "a", "b", "c", "d", "e"]],
+                    [[str(i), "Other", f"9.{i}", "limit", "4"] for i in range(30)], rows(30)[1:]):
             result = await self.review([(NAME, table(good))], [(NAME, table(bad))])
             self.assertEqual(self.count(result), 8)
         result = await self.review([(NAME, table(good))], [(NAME, table(rows(30))), (NAME, table(good))])
@@ -106,18 +107,19 @@ class RegisterReview(unittest.IsolatedAsyncioTestCase):
     async def test_workbook_register_keeps_other_sheets(self):
         from openpyxl import Workbook
 
-        def book(count, cost):
+        def book(cost, **sheets):
             stream, work = io.BytesIO(), Workbook()
             work.active.append(["total", cost])
-            sheet = work.create_sheet("Register")
-            for row in [["Requirements"], COLUMNS, *rows(count)]:
-                sheet.append(row)
+            for title, count in sheets.items():
+                sheet = work.create_sheet(title)
+                for row in [["Requirements"], COLUMNS, *rows(count)]:
+                    sheet.append(row)
             work.save(stream)
             return stream.getvalue()
 
-        for cost, expected in ((5, True), (6, False)):
-            new = book(20, cost)
-            result = await self.review([("specs.xlsx", book(8, 5))], [("specs.xlsx", new)])
+        for new, expected in ((book(5, Register=20, Codes=3), True), (book(6, Register=20, Codes=3), False),
+                              (book(5, Register=40), False), (book(5, Register=40, Codes=1), False)):
+            result = await self.review([("specs.xlsx", book(5, Register=8, Codes=3))], [("specs.xlsx", new)])
             self.assertEqual(result["specs.xlsx"] == new.decode("latin-1"), expected)
 
 
