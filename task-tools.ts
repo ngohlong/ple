@@ -168,7 +168,17 @@ export default function registerTaskTools(pi: ExtensionAPI) {
 		}),
 	);
 	// The relay's write_file creates missing parent directories.
-	register(createWriteToolDefinition(WORKDIR, { operations: { writeFile: writeOp, mkdir: async () => {} } }));
+	// Some models emit arguments in alphabetical order. Naming the body `text` puts `path` first, so a long body cannot drop it.
+	// tslint:disable-next-line:no-any
+	const write: any = createWriteToolDefinition(WORKDIR, { operations: { writeFile: writeOp, mkdir: async () => {} } });
+	const { path: target, content: text } = write.parameters.properties;
+	register({
+		...write,
+		parameters: { ...write.parameters, required: ["path", "text"], properties: { path: target, text } },
+		// tslint:disable-next-line:no-any
+		execute: (id: string, params: any, ...rest: unknown[]) =>
+			write.execute(id, { path: params.path, content: params.text }, ...rest),
+	});
 	register(createEditToolDefinition(WORKDIR, { operations: { readFile: readOp, writeFile: writeOp, access } }));
 	register(
 		createBashToolDefinition(WORKDIR, {

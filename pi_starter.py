@@ -69,6 +69,11 @@ RESUME = (
     " where you stopped. Work in small steps, save partial deliverables to their"
     " requested locations early, and keep each reply and tool call short."
 )
+FINISH = (
+    "Your last reply was empty. Inspect the work that already exists and do not"
+    " repeat actions on external systems. Finish any missing deliverable, then"
+    " reply with a short summary of what you delivered and where."
+)
 NOTE = (
     "You are working on an engineering task. Your tools act on the task's Linux"
     " container, whose working directory is {workdir}; it has no internet"
@@ -178,7 +183,7 @@ class Run:
 
   def __init__(self, session: taskbridge.Session, model: str):
     self.session, self.model, self.replies = session, model, 0
-    self.stop_reason = None
+    self.stop_reason, self.has_text, self.args = None, False, {}
 
   async def on_event(self, event: dict[str, Any]) -> None:
     """Processes a parsed JSON event from Pi, updating final message and usage.
@@ -196,6 +201,7 @@ class Run:
           for b in message.get("content") or []
           if b.get("type") == "text"
       )
+      self.has_text = bool(text.strip())
       if text.strip() and message.get("stopReason") != "error":
         self.session.final_message = text.strip()
       if message.get("stopReason") == "length":
@@ -215,8 +221,21 @@ class Run:
           cache_read_tokens=u.get("cacheRead", 0),
       )
     elif kind == "tool_execution_start":
+      self.args[event.get("toolCallId")] = event.get("args")
       await self.session.log(
           f"pi: {event.get('toolName')} {json.dumps(event.get('args'))[:300]}"
+      )
+    elif kind == "tool_execution_end":
+      args = self.args.pop(event.get("toolCallId"), None)
+      # bash reports every nonzero exit as an error, and its output is logged
+      if event.get("isError") and event.get("toolName") != "bash":
+        sizes = {k: len(str(v)) for k, v in args.items()} if isinstance(args, dict) else None
+        await self.session.log(
+            f"pi: {event.get('toolName')} failed; argument sizes {json.dumps(sizes)}"
+        )
+    elif kind == "compaction_end":
+      await self.session.log(
+          f"pi: compaction_end {event.get('errorMessage') or 'ok'}"[:300]
       )
     elif kind in ("auto_retry_start", "compaction_start"):
       await self.session.log(f"pi: {kind} {json.dumps(event)[:300]}")
@@ -299,8 +318,9 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
       ]
       run = Run(session, model)
       prompt = session.instruction if instruction is None else instruction
+      emptied = False
       for resumes in range(MAX_RESUMES + 1):
-        run.stop_reason = None
+        run.stop_reason, run.has_text = None, False
         done = await taskbridge.run_process(
             argv,
             session,
@@ -312,15 +332,26 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
             log_prefix="pi: ",
         )
         left = session.time_left()
-        if (not tools or done.stopped or run.stop_reason != "length"
+        await session.log(
+            f"pi: exit code={done.code} stopped={done.stopped}"
+            f" stop_reason={run.stop_reason} text={run.has_text}"
+        )
+        truncated = run.stop_reason == "length"
+        empty = (run.stop_reason == "stop" and not run.has_text
+                 and done.code == 0 and not emptied)
+        if (not tools or done.stopped or not (truncated or empty)
             or resumes == MAX_RESUMES or (left is not None and left < reserve + 60)):
           break
-        await session.log(f"pi: resuming after truncated reply ({resumes + 1}/{MAX_RESUMES})")
-        prompt = RESUME
+        emptied = emptied or empty
+        prompt = RESUME if truncated else FINISH
+        await session.log(
+            f"pi: resuming after {'truncated' if truncated else 'empty'} reply"
+            f" ({resumes + 1}/{MAX_RESUMES})"
+        )
         if not resumes:
           argv.append("--continue")
-          if thinking == THINKING:
-            argv[argv.index("--thinking") + 1] = "medium"
+        if truncated and thinking == THINKING:
+          argv[argv.index("--thinking") + 1] = "medium"
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"

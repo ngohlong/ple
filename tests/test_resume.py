@@ -15,7 +15,7 @@ def session(left=3600):
 
 class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
   async def run_solve(self, reasons, s=None, stopped=False, **kwargs):
-    calls, reasons = [], iter(reasons)
+    calls, reasons, empty = [], iter(reasons), ("empty",)
 
     async def fake(argv, session, *, stdin, on_line, **_):
       calls.append((list(argv), stdin.decode()))
@@ -23,7 +23,9 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
       if reason is None:  # pi died without an event
         return taskbridge.Finished(1, "", False)
       message = {"role": "assistant", "stopReason": reason,
-                 "content": [{"type": "text", "text": f"reply {len(calls)}"}]}
+                 "content": [{"type": "text", "text": "" if reason in empty else f"reply {len(calls)}"}]}
+      if reason == "empty":
+        message["stopReason"] = "stop"
       await on_line(json.dumps({"type": "message_end", "message": message}).encode())
       return taskbridge.Finished(0, "", stopped)
 
@@ -60,10 +62,36 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
       result, calls = await self.run_solve(["length", reason])
       self.assertEqual((result, len(calls)), ("reply 1", 2))
 
+  async def test_empty_reply_is_retried_once(self):
+    result, calls = await self.run_solve(["empty", "stop"])
+    self.assertEqual((result, len(calls)), ("reply 2", 2))
+    self.assertEqual(calls[1][1], pi_starter.FINISH)
+    self.assertIn("--continue", calls[1][0])
+    self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], pi_starter.THINKING)
+    result, calls = await self.run_solve(["empty", "empty", "stop"])
+    self.assertEqual((result, len(calls)), ("(pi stopped without a final message)", 2))
+
+  async def test_empty_reply_after_truncation_keeps_one_continue(self):
+    _, calls = await self.run_solve(["empty", "length", "stop"])
+    self.assertEqual([c[1] for c in calls[1:]], [pi_starter.FINISH, pi_starter.RESUME])
+    self.assertEqual(calls[2][0].count("--continue"), 1)
+    self.assertEqual(calls[2][0][calls[2][0].index("--thinking") + 1], "medium")
+
+  async def test_failed_tool_call_logs_sizes_only(self):
+    s = session()
+    run = pi_starter.Run(s, "m")
+    await run.on_event({"type": "tool_execution_start", "toolCallId": "1",
+                        "toolName": "write", "args": {"text": "x" * 500}})
+    await run.on_event({"type": "tool_execution_end", "toolCallId": "1",
+                        "toolName": "write", "isError": True})
+    self.assertEqual(s.log.await_args.args[0], 'pi: write failed; argument sizes {"text": 500}')
+
   async def test_no_resume_when_finished_writing_or_out_of_time(self):
     for reasons, s, extra in [
         (["stop"], None, {}),
         (["length"], None, {"tools": False}),
+        (["empty"], None, {"tools": False}),
+        (["empty"], session(left=100), {}),
         (["length"], session(left=100), {}),
         (["length"], None, {"stopped": True}),
     ]:
