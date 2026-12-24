@@ -69,7 +69,7 @@ GEMMA = {
     "compat": {
         "supportsDeveloperRole": False,
         "thinkingFormat": "chat-template",
-        "chatTemplateKwargs": {"enable_thinking": True},
+        "chatTemplateKwargs": {"enable_thinking": {"$var": "thinking.enabled"}},
     },
 }
 # A reply cut off at the output limit ends pi, so resume the session this often.
@@ -365,8 +365,14 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
         )
         if not resumes:
           argv.append("--continue")
-        if truncated and thinking == THINKING:
-          argv[argv.index("--thinking") + 1] = "medium"
+        level = argv.index("--thinking") + 1
+        if truncated and model.startswith("gemma-"):
+          # pi drops the truncated thought, so thinking again repeats it
+          argv[level] = "off"
+        elif truncated and thinking == THINKING:
+          argv[level] = "medium"
+        elif empty and argv[level] == "off":
+          argv[level] = thinking
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"

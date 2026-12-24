@@ -17,7 +17,7 @@ def session(left=3600):
 
 
 class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
-  async def run_solve(self, reasons, s=None, stopped=False, **kwargs):
+  async def run_solve(self, reasons, s=None, stopped=False, model="local", **kwargs):
     calls, reasons, empty = [], iter(reasons), ("empty",)
 
     async def fake(argv, session, *, stdin, on_line, **_):
@@ -37,7 +37,7 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     relay.return_value.__aexit__ = AsyncMock(return_value=None)
     with patch.object(taskbridge, "run_process", fake), \
         patch.object(taskbridge, "Relay", relay), \
-        patch.object(pi_starter, "configure", return_value=("model", "local")):
+        patch.object(pi_starter, "configure", return_value=("model", model)):
       return await pi_starter.solve(s or session(), **kwargs), calls
 
   async def test_truncated_reply_resumes_same_session(self):
@@ -54,6 +54,11 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
   async def test_low_thinking_is_not_raised(self):
     _, calls = await self.run_solve(["length", "stop"], thinking="low")
     self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], "low")
+
+  async def test_gemma_resumes_without_thinking_until_a_reply_is_empty(self):
+    _, calls = await self.run_solve(["length", "empty", "stop"], model="gemma-4-26b")
+    levels = [c[0][c[0].index("--thinking") + 1] for c in calls]
+    self.assertEqual(levels, [pi_starter.THINKING, "off", pi_starter.THINKING])
 
   async def test_resumes_are_bounded(self):
     _, calls = await self.run_solve(["length"] * 10)
