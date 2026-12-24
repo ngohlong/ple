@@ -62,6 +62,13 @@ COMPAT = {
 }
 # A model pi's catalog does not know gets these limits; tune them for yours.
 UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
+# A reply cut off at the output limit ends pi, so resume the session this often.
+MAX_RESUMES = 4
+RESUME = (
+    "Your last reply was cut off at the output limit. Continue the task from"
+    " where you stopped. Work in small steps, save partial deliverables to their"
+    " requested locations early, and keep each reply and tool call short."
+)
 NOTE = (
     "You are working on an engineering task. Your tools act on the task's Linux"
     " container, whose working directory is {workdir}; it has no internet"
@@ -171,6 +178,7 @@ class Run:
 
   def __init__(self, session: taskbridge.Session, model: str):
     self.session, self.model, self.replies = session, model, 0
+    self.stop_reason = None
 
   async def on_event(self, event: dict[str, Any]) -> None:
     """Processes a parsed JSON event from Pi, updating final message and usage.
@@ -180,6 +188,7 @@ class Run:
     """
     kind, message = event.get("type"), event.get("message") or {}
     if kind == "message_end" and message.get("role") == "assistant":
+      self.stop_reason = message.get("stopReason")
       if message.get("stopReason") != "error":
         self.replies += 1
       text = "\n".join(
@@ -187,7 +196,7 @@ class Run:
           for b in message.get("content") or []
           if b.get("type") == "text"
       )
-      if text.strip():
+      if text.strip() and message.get("stopReason") != "error":
         self.session.final_message = text.strip()
       if message.get("stopReason") == "length":
         await self.session.log("pi: response reached token limit")
@@ -273,7 +282,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           "--print",
           "--mode",
           "json",
-          "--no-session",
+          *(["--session-dir", str(pathlib.Path(scratch) / "sessions")] if tools else ["--no-session"]),
           "-nc",
           "-ns",
           "-np",
@@ -289,16 +298,29 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           NOTE.format(workdir=session.workdir) if note is None else note,
       ]
       run = Run(session, model)
-      done = await taskbridge.run_process(
-          argv,
-          session,
-          env=env,
-          cwd=str(work),
-          on_line=run.on_line,
-          stdin=(session.instruction if instruction is None else instruction).encode(),
-          stop_before_sec=reserve,
-          log_prefix="pi: ",
-      )
+      prompt = session.instruction if instruction is None else instruction
+      for resumes in range(MAX_RESUMES + 1):
+        run.stop_reason = None
+        done = await taskbridge.run_process(
+            argv,
+            session,
+            env=env,
+            cwd=str(work),
+            on_line=run.on_line,
+            stdin=prompt.encode(),
+            stop_before_sec=reserve,
+            log_prefix="pi: ",
+        )
+        left = session.time_left()
+        if (not tools or done.stopped or run.stop_reason != "length"
+            or resumes == MAX_RESUMES or (left is not None and left < reserve + 60)):
+          break
+        await session.log(f"pi: resuming after truncated reply ({resumes + 1}/{MAX_RESUMES})")
+        prompt = RESUME
+        if not resumes:
+          argv.append("--continue")
+          if thinking == THINKING:
+            argv[argv.index("--thinking") + 1] = "medium"
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"

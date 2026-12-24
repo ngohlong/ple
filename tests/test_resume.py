@@ -1,0 +1,75 @@
+import json
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pi_starter
+import taskbridge
+
+
+def session(left=3600):
+  s = AsyncMock()
+  s.workdir, s.instruction, s.final_message, s.mcp_servers = "/w", "do it", "", []
+  s.time_left = MagicMock(return_value=left)
+  return s
+
+
+class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
+  async def run_solve(self, reasons, s=None, stopped=False, **kwargs):
+    calls, reasons = [], iter(reasons)
+
+    async def fake(argv, session, *, stdin, on_line, **_):
+      calls.append((list(argv), stdin.decode()))
+      reason = next(reasons)
+      if reason is None:  # pi died without an event
+        return taskbridge.Finished(1, "", False)
+      message = {"role": "assistant", "stopReason": reason,
+                 "content": [{"type": "text", "text": f"reply {len(calls)}"}]}
+      await on_line(json.dumps({"type": "message_end", "message": message}).encode())
+      return taskbridge.Finished(0, "", stopped)
+
+    relay = MagicMock()
+    relay.return_value.__aenter__ = AsyncMock(return_value=MagicMock(env=dict))
+    relay.return_value.__aexit__ = AsyncMock(return_value=None)
+    with patch.object(taskbridge, "run_process", fake), \
+        patch.object(taskbridge, "Relay", relay), \
+        patch.object(pi_starter, "configure", return_value=("model", "local")):
+      return await pi_starter.solve(s or session(), **kwargs), calls
+
+  async def test_truncated_reply_resumes_same_session(self):
+    result, calls = await self.run_solve(["length", "stop"])
+    self.assertEqual(result, "reply 2")
+    first, second = calls
+    self.assertEqual((first[1], second[1]), ("do it", pi_starter.RESUME))
+    self.assertNotIn("--continue", first[0])
+    self.assertIn("--continue", second[0])
+    where = first[0].index("--session-dir") + 1
+    self.assertEqual(first[0][where], second[0][where])
+    self.assertEqual(second[0][second[0].index("--thinking") + 1], "medium")
+
+  async def test_low_thinking_is_not_raised(self):
+    _, calls = await self.run_solve(["length", "stop"], thinking="low")
+    self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], "low")
+
+  async def test_resumes_are_bounded(self):
+    _, calls = await self.run_solve(["length"] * 10)
+    self.assertEqual(len(calls), pi_starter.MAX_RESUMES + 1)
+    self.assertEqual(calls[-1][0].count("--continue"), 1)
+
+  async def test_failed_resume_keeps_last_valid_reply(self):
+    for reason in ("error", None):
+      result, calls = await self.run_solve(["length", reason])
+      self.assertEqual((result, len(calls)), ("reply 1", 2))
+
+  async def test_no_resume_when_finished_writing_or_out_of_time(self):
+    for reasons, s, extra in [
+        (["stop"], None, {}),
+        (["length"], None, {"tools": False}),
+        (["length"], session(left=100), {}),
+        (["length"], None, {"stopped": True}),
+    ]:
+      _, calls = await self.run_solve(reasons, s, **extra)
+      self.assertEqual(len(calls), 1)
+
+
+if __name__ == "__main__":
+  unittest.main()
