@@ -1,4 +1,7 @@
 import json
+import os
+import pathlib
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -97,6 +100,17 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     ]:
       _, calls = await self.run_solve(reasons, s, **extra)
       self.assertEqual(len(calls), 1)
+
+
+class ModelConfiguration(unittest.TestCase):
+  def test_only_gemma_gets_the_thinking_switch(self):
+    for model, expected in (("gemma-4-26b", True), ("gpt-oss-120b", False)):
+      with tempfile.TemporaryDirectory() as tmp, \
+          patch.dict(os.environ, {"MODEL_NAME": model, "MODEL_BASE_URL": "http://m/v1"}, clear=True), \
+          patch.object(pi_starter, "in_catalog", return_value=False):
+        pi_starter.configure(pathlib.Path(tmp), MagicMock(), session(), {})
+        entry = json.loads((pathlib.Path(tmp) / "models.json").read_text())["providers"]["model"]["models"][0]
+      self.assertEqual("compat" in entry, expected)
 
 
 if __name__ == "__main__":

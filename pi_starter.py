@@ -62,6 +62,16 @@ COMPAT = {
 }
 # A model pi's catalog does not know gets these limits; tune them for yours.
 UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
+# With thinking off, Gemma can open an empty thought and end its turn without a
+# reply or tool call. Its chat template takes a switch, not an effort level.
+GEMMA = {
+    "reasoning": True,
+    "compat": {
+        "supportsDeveloperRole": False,
+        "thinkingFormat": "chat-template",
+        "chatTemplateKwargs": {"enable_thinking": True},
+    },
+}
 # A reply cut off at the output limit ends pi, so resume the session this often.
 MAX_RESUMES = 4
 RESUME = (
@@ -161,7 +171,8 @@ def configure(
   # `pi --list-models` reads the provider here
   models.write_text(json.dumps({"providers": {name: config}}))
   if not in_catalog(name, model, env):
-    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL}]
+    extra = GEMMA if model.startswith("gemma-") else {}
+    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **extra}]
     models.write_text(json.dumps({"providers": {name: config}}))
   settings = {
       "defaultProjectTrust": "never",
