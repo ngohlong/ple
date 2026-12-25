@@ -334,7 +334,7 @@ class Evidence:
 
     def context(self):
         parts = [label + "\n" + text for text, label in self.excerpts.items()]
-        return "\n".join(parts[:6] + parts[6:][-18:])[:54000]
+        return "\n".join(parts[:6] + parts[6:][-60:])[:160000]
 
 
 async def build_members(session, scratch, ready, groups, shared):

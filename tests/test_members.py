@@ -41,6 +41,13 @@ class Session:
 
 
 class ArchiveRecovery(unittest.TestCase):
+    def test_writers_receive_late_excerpts(self):
+        evidence = harness.Evidence(None)
+        for i in range(66):
+            evidence.remember(f"source {i}", f"{i} " + "x" * 2300)
+        context = evidence.context()
+        self.assertTrue(all(f"source {i}\n" in context for i in range(66)))
+
     def test_empty_target_requires_complete_staging(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "submission.zip"

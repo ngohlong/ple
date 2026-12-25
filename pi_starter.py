@@ -153,8 +153,8 @@ def provider() -> tuple[str, dict[str, Any]]:
 def in_catalog(name: str, model: str, env: dict[str, str]) -> bool:
   """Checks whether Pi's built-in model catalog recognizes `model`.
 
-  If the probe hangs beyond `CATALOG_TIMEOUT_SEC` or fails, returns `False` so
-  the model is configured explicitly with `UNKNOWN_MODEL` limits.
+  If the probe hangs beyond `CATALOG_TIMEOUT_SEC` or fails, returns `True` so
+  the model keeps the catalog's own limits.
 
   Args:
     name: Provider name (`anthropic`, `google`, or `model`).
@@ -162,7 +162,8 @@ def in_catalog(name: str, model: str, env: dict[str, str]) -> bool:
     env: Subprocess environment variables for the Pi CLI probe.
 
   Returns:
-    `True` if `(name, model)` appears in `pi --list-models`, else `False`.
+    `True` if `(name, model)` appears in `pi --list-models` or the probe fails,
+    else `False`.
   """
   try:
     out = subprocess.run(
@@ -174,7 +175,9 @@ def in_catalog(name: str, model: str, env: dict[str, str]) -> bool:
         check=False,
     ).stdout
   except (subprocess.TimeoutExpired, OSError):
-    return False
+    # Pi itself rejects a model it does not know. The fallback limits would
+    # silently drop images for one that it does know.
+    return True
   return any(line.split()[:2] == [name, model] for line in out.splitlines())
 
 
@@ -344,6 +347,9 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
       name, model = await asyncio.to_thread(
           configure, agent_dir, relay, session, env
       )
+      entry = json.loads((agent_dir / "models.json").read_text())["providers"][name]
+      limits = {k: v for k, v in entry.get("models", [{}])[0].items() if k in UNKNOWN_MODEL}
+      await session.log(f"Model limits for {model}: {limits or 'from the pi catalog'}")
       level = thinking if tools else "low"
       switch = "reasoning" in model_settings(model)
       if switch and level == "low":

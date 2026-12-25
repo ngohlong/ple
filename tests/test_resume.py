@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -32,12 +33,16 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
       await on_line(json.dumps({"type": "message_end", "message": message}).encode())
       return taskbridge.Finished(0, "", stopped)
 
+    def configure(agent_dir, *_):
+      (agent_dir / "models.json").write_text(json.dumps({"providers": {"model": {}}}))
+      return "model", model
+
     relay = MagicMock()
     relay.return_value.__aenter__ = AsyncMock(return_value=MagicMock(env=dict))
     relay.return_value.__aexit__ = AsyncMock(return_value=None)
     with patch.object(taskbridge, "run_process", fake), \
         patch.object(taskbridge, "Relay", relay), \
-        patch.object(pi_starter, "configure", return_value=("model", model)):
+        patch.object(pi_starter, "configure", side_effect=configure):
       return await pi_starter.solve(s or session(), **kwargs), calls
 
   async def test_truncated_reply_resumes_same_session(self):
@@ -50,6 +55,10 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     where = first[0].index("--session-dir") + 1
     self.assertEqual(first[0][where], second[0][where])
     self.assertEqual(second[0][second[0].index("--thinking") + 1], "medium")
+
+  def test_failed_catalog_probe_does_not_downgrade_the_model(self):
+    with patch.object(pi_starter.subprocess, "run", side_effect=subprocess.TimeoutExpired("pi", 30)):
+      self.assertTrue(pi_starter.in_catalog("anthropic", "claude-opus-5-5", {}))
 
   async def test_low_thinking_is_not_raised(self):
     for model in ("local", "gemini-4-neon"):
