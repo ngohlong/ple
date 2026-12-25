@@ -20,7 +20,18 @@ We reopened the three calculation workbooks from pilot `5dc7cd3` and summed all 
 
 LAB’s discrepancy alone exceeds its entire reported annual volume. This check identifies a conflict. It cannot establish which input is correct.
 
-A design reviewer would trace the weather basis to the governing requirement, check equipment limits, then propagate any correction through water use, energy and life-cycle cost. The agent put 78°F on the drawings and 43°F in the workbooks for design wet-bulb temperature, a measure of cooling potential. Copying either value across both documents would clear a consistency warning without resolving the source question.
+We compared the LAB package with the order in which an engineer would normally check it.
+
+| Engineer's check | What the agent delivered |
+|---|---|
+| Fix the weather basis from the governing document | 78°F design wet-bulb temperature on the drawing, 43°F in the workbook |
+| Confirm the heat balance | 17.3 million BTU/h at 3,820 gpm implies a 9.1°F range. The workbook states 10°F |
+| Check that each water term is plausible | Evaporation 1.5 kgal, drift 2,798.9 kgal |
+| Compare peak demand with electrical capacity | 793.5 kW against 500 kW spare, on the same sheet |
+
+Wet-bulb temperature limits how cold a tower can make its water. Copying either value across both documents would clear a consistency warning without resolving the source question. The water terms are the subtler failure. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent's terms are reversed in scale, yet they add up exactly to its reported makeup. A sum check passes. A check of physical plausibility does not.
+
+The agent held the required file structure and populated 180 scenarios. It never stopped at a number that should have ended the design. This is our reading of the files, not a licensed review.
 
 ## How the harness works
 
