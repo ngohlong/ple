@@ -86,15 +86,19 @@ The takeoff export used dataset revision `9ca4de83`. The other three used `cff3e
 | Qwen4-35B-A3B via vLLM | Local agent and configured judge | Four development tasks across revisions |
 | Claude Opus 5.5 | Sponsored competition configuration | No measured run here |
 
+We generated every committed development artifact with Qwen4-35B-A3B (FP8) on our own vLLM server, through `eval/run.py`. The same model judged the rubric tasks. We then declared `google-cloud/claude-opus-5-5` in `submission.yaml` for Stage 2. The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows this switch when the writeup documents it. The manifest therefore names Qwen, and no local score here describes Opus 5.5.
+
 Using the same model for generation and rubric judging can introduce bias. We have no matched cross-model result. A fair comparison would hold the harness, task revision and time budget fixed, and record missing deliveries alongside paired scores.
 
 ## Follow-up on delivery failures
 
-On 23 December, we combined the first valid measurement per task across a local Qwen4-35B-A3B run and its retries at `50d27b6` on dataset `cff3e546`. Three tasks earned partial credit on retry, including the emergency spillway check (0.567568). Three other tasks failed their service health checks before the agent could start. Of the 26 measured tasks, thirteen earned partial credit, three scored zero with files, and ten produced empty exports. The measured mean was 0.188806. Counting the three unresolved tasks as zero gives a provisional local mean of 0.169274 across all 29 tasks.
+On 23 December, we combined the first valid measurement per task across a local Qwen4-35B-A3B run and its retries at `50d27b6` on dataset `cff3e546`. Three tasks earned partial credit on retry, including the emergency spillway check (0.567568). Three other tasks failed their service health checks before the agent could start. We rebuilt their images and measured them on 24 December. Of all 29 tasks, sixteen earned partial credit, three scored zero with files, and ten produced empty exports. The local mean was 0.202919.
 
-Empty exports consumed 13,238 seconds, or 44.5% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
+Empty exports consumed 13,238 seconds, or 41.9% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
 
-The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass and reduced reasoning effort during early delivery. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
+We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each drawing image was replaced by a placeholder, and three different reasoning levels produced identical requests. The corrected settings have no measured score yet.
+
+The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass. We also lowered reasoning effort during early delivery, but that setting never reached the local model. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
 
 The current code clarifies bare filenames for writers, protects unique drawing and workbook pairs during revision, and recovers empty archives only from complete staging. The clearest lesson came from the five-file failure. A missing drawing should delay a drawing comparison. It should never delay counting the hours in a workbook.
 
