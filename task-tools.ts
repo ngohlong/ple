@@ -39,6 +39,7 @@ const IMAGES: Record<string, string> = {
 	".gif": "image/gif",
 	".webp": "image/webp",
 };
+const BINARY = /\.(pdf|docx|xlsx|pptx|zip)$/i;
 
 interface RelayResponse {
 	ok?: boolean;
@@ -150,6 +151,15 @@ export default function registerTaskTools(pi: ExtensionAPI) {
 		if (r.truncated) throw new Error(`${p} is ${r.size} bytes, over the 10 MB a read returns; use bash on it`);
 		return Buffer.from(r.content_b64 ?? "", "base64");
 	};
+	// Raw bytes of a document tell the model nothing and fill its context.
+	const readTextOp = async (p: string) => {
+		if (BINARY.test(p)) {
+			throw new Error(
+				`${p} is a binary file. Extract its text with bash, for example with pdftotext or Python. A PDF that gives little or no text holds scanned pages: render them with "pdftoppm -r 100 -png" and read the PNG files.`,
+			);
+		}
+		return readOp(p);
+	};
 	const writeOp = async (p: string, content: string) => {
 		await relay("write_file", { path: p, content_b64: Buffer.from(content).toString("base64") });
 	};
@@ -161,7 +171,7 @@ export default function registerTaskTools(pi: ExtensionAPI) {
 	register(
 		createReadToolDefinition(WORKDIR, {
 			operations: {
-				readFile: readOp,
+				readFile: readTextOp,
 				access,
 				detectImageMimeType: async (p) => IMAGES[path.extname(p).toLowerCase()] ?? null,
 			},

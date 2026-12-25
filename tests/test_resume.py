@@ -115,7 +115,7 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
 class ModelConfiguration(unittest.TestCase):
   def test_models_get_their_own_settings(self):
     for model, switch, images, reserve in (
-        ("gemma-4-26b", True, False, None),
+        ("gemma-4-26b", True, True, 65536),
         ("qwen4-35b-a3b", True, True, 65536),
         ("gemini-4-neon", False, True, 65536),
         ("gemini-helium", False, True, 65536),

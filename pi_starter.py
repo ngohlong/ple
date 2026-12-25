@@ -75,6 +75,9 @@ MODEL_SETTINGS = {
     # With thinking off, Gemma can open an empty thought and end its turn without
     # a reply or tool call.
     "gemma-": {
+        "input": ["text", "image"],
+        "contextWindow": 262144,
+        "maxTokens": 65536,
         "reasoning": True,
         "compat": {
             "supportsDeveloperRole": False,
