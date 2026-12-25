@@ -57,8 +57,16 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(second[0][second[0].index("--thinking") + 1], "medium")
 
   def test_failed_catalog_probe_does_not_downgrade_the_model(self):
-    with patch.object(pi_starter.subprocess, "run", side_effect=subprocess.TimeoutExpired("pi", 30)):
-      self.assertTrue(pi_starter.in_catalog("anthropic", "claude-opus-5-5", {}))
+    for model in ("qwen4-35b-a3b", "gemma-4-26b", "claude-opus-5-5"):
+      with tempfile.TemporaryDirectory() as tmp, \
+          patch.dict(os.environ, {"MODEL_NAME": model, "MODEL_BASE_URL": "http://m/v1"}, clear=True), \
+          patch.object(pi_starter.subprocess, "run", side_effect=subprocess.TimeoutExpired("pi", 30)):
+        name, _ = pi_starter.configure(pathlib.Path(tmp), MagicMock(), session(), {})
+        entry = json.loads((pathlib.Path(tmp) / "models.json").read_text())["providers"][name]
+      if model.startswith("claude"):
+        self.assertNotIn("models", entry)
+      else:
+        self.assertEqual((entry["models"][0]["input"], entry["models"][0]["maxTokens"]), (["text", "image"], 32768))
 
   async def test_low_thinking_is_not_raised(self):
     for model in ("local", "gemini-4-neon"):
@@ -124,8 +132,8 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
 class ModelConfiguration(unittest.TestCase):
   def test_models_get_their_own_settings(self):
     for model, switch, images, reserve in (
-        ("gemma-4-26b", True, True, 65536),
-        ("qwen4-35b-a3b", True, True, 65536),
+        ("gemma-4-26b", True, True, 32768),
+        ("qwen4-35b-a3b", True, True, 32768),
         ("gemini-4-neon", False, True, 65536),
         ("gemini-helium", False, True, 65536),
         ("gpt-oss-120b", False, False, None),

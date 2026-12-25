@@ -333,8 +333,16 @@ class Evidence:
         return result
 
     def context(self):
+        """Return the first six and the newest excerpts, and how many fit."""
         parts = [label + "\n" + text for text, label in self.excerpts.items()]
-        return "\n".join(parts[:6] + parts[6:][-60:])[:160000]
+        head, tail = parts[:6], []
+        room = 160000 - sum(len(p) + 1 for p in head)
+        for part in reversed(parts[6:]):
+            room -= len(part) + 1
+            if room < 0:
+                break
+            tail.insert(0, part)
+        return "\n".join(head + tail), len(head + tail)
 
 
 async def build_members(session, scratch, ready, groups, shared):
@@ -358,8 +366,9 @@ async def build_members(session, scratch, ready, groups, shared):
                                    note="Use task tools for focused source extraction only.")
     except (TimeoutError, RuntimeError, taskbridge.TaskError) as exc:
         await session.log(f"Source pass interrupted ({type(exc).__name__})")
-    context = evidence.context() + "\n" + (evidence.final_message or "")[-6000:]
-    await session.log(f"Source excerpts retained: {len(evidence.excerpts)}")
+    excerpts, sent = evidence.context()
+    context = excerpts + "\n" + (evidence.final_message or "")[-6000:]
+    await session.log(f"Source excerpts sent to writers: {sent} of {len(evidence.excerpts)}")
     await session.write_file(scratch + "/sources.txt", context)
     for i, names in enumerate(groups):
         left = session.time_left()

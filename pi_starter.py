@@ -77,7 +77,7 @@ MODEL_SETTINGS = {
     "gemma-": {
         "input": ["text", "image"],
         "contextWindow": 262144,
-        "maxTokens": 65536,
+        "maxTokens": 32768,
         "reasoning": True,
         "compat": {
             "supportsDeveloperRole": False,
@@ -86,11 +86,12 @@ MODEL_SETTINGS = {
         },
     },
     # Pi drops every image for a model without image input, and a 16k reply limit
-    # cuts off this model's reasoning before it can call a tool.
+    # cuts off this model's reasoning before it can call a tool. A 64k reply can
+    # outlast a timed pass, so stop at 32k and resume without thinking.
     "qwen4-": {
         "input": ["text", "image"],
         "contextWindow": 262144,
-        "maxTokens": 65536,
+        "maxTokens": 32768,
         "reasoning": True,
         "compat": {
             "supportsDeveloperRole": False,
@@ -208,7 +209,7 @@ def configure(
   models = agent_dir / "models.json"
   # `pi --list-models` reads the provider here
   models.write_text(json.dumps({"providers": {name: config}}))
-  if not in_catalog(name, model, env):
+  if model_settings(model) or not in_catalog(name, model, env):
     config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **model_settings(model)}]
     models.write_text(json.dumps({"providers": {name: config}}))
   settings = {

@@ -43,10 +43,13 @@ class Session:
 class ArchiveRecovery(unittest.TestCase):
     def test_writers_receive_late_excerpts(self):
         evidence = harness.Evidence(None)
-        for i in range(66):
-            evidence.remember(f"source {i}", f"{i} " + "x" * 2300)
-        context = evidence.context()
-        self.assertTrue(all(f"source {i}\n" in context for i in range(66)))
+        for i in range(80):
+            evidence.remember(f"source {i} ".ljust(160, "."), f"text {i} ".ljust(2400, "x"))
+        context, sent = evidence.context()
+        self.assertLessEqual(len(context), 160000)
+        self.assertEqual(sent, sum(f"source {i} " in context for i in range(80)))
+        self.assertGreater(sent, 60)
+        self.assertTrue(all(context.count(f"text {i} ".ljust(2400, "x")) for i in (0, 5, 78, 79)))
 
     def test_empty_target_requires_complete_staging(self):
         with tempfile.TemporaryDirectory() as folder:
