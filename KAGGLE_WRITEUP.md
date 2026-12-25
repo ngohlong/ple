@@ -96,7 +96,9 @@ Separately from the four committed exports, we measured all 29 tasks at `50d27b6
 
 Empty exports consumed 13,238 seconds, or 41.9% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
 
-We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each image read was replaced by a placeholder, and three different reasoning levels produced identical requests. The corrected settings have no measured score yet.
+We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each image read was replaced by a placeholder, and three different reasoning levels produced identical requests. In the baseline, the agent opened 12 images across seven tasks and saw none of them. Three tasks supply their drawings as image sheets: two routing tasks and the device takeoff. All three ended with empty exports. The cooling water brief warns that some source documents have no text layer and must be read as images. Our logs contain no message in which the agent said that it could not see them. The corrected settings have no measured score yet.
+
+Extra compute bought little. The 22 tasks that used at most 5 million tokens each earned 92% of the summed score. The seven larger tasks used 75.5% of all tokens and earned the remaining 8%. This is a retrospective split of one run, so it does not show what a hard limit would have scored.
 
 The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass. We also lowered reasoning effort during early delivery, but in those runs the setting never reached the local model. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
 
