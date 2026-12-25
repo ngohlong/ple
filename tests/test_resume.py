@@ -52,10 +52,11 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(second[0][second[0].index("--thinking") + 1], "medium")
 
   async def test_low_thinking_is_not_raised(self):
-    _, calls = await self.run_solve(["length", "stop"], thinking="low")
-    self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], "low")
+    for model in ("local", "gemini-4-neon"):
+      _, calls = await self.run_solve(["length", "stop"], thinking="low", model=model)
+      self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], "low")
 
-  async def test_self_hosted_models_resume_without_thinking_until_a_reply_is_empty(self):
+  async def test_switched_models_resume_without_thinking_until_a_reply_is_empty(self):
     for model in ("gemma-4-26b", "qwen4-35b-a3b"):
       _, calls = await self.run_solve(["length", "empty", "stop"], model=model)
       levels = [c[0][c[0].index("--thinking") + 1] for c in calls]
@@ -112,10 +113,12 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
 
 
 class ModelConfiguration(unittest.TestCase):
-  def test_self_hosted_models_get_their_own_settings(self):
+  def test_models_get_their_own_settings(self):
     for model, switch, images, reserve in (
         ("gemma-4-26b", True, False, None),
         ("qwen4-35b-a3b", True, True, 65536),
+        ("gemini-4-neon", False, True, 65536),
+        ("gemini-helium", False, True, 65536),
         ("gpt-oss-120b", False, False, None),
     ):
       with tempfile.TemporaryDirectory() as tmp, \

@@ -62,9 +62,16 @@ COMPAT = {
 }
 # A model pi's catalog does not know gets these limits; tune them for yours.
 UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
-# Self-hosted models by name prefix. Their chat templates take a thinking switch,
-# not an effort level, so "low" turns thinking off for them.
-SELF_HOSTED = {
+# Settings by name prefix for models that pi's catalog does not know. Where
+# "reasoning" is set, the chat template takes a thinking switch, not an effort
+# level, so "low" turns thinking off.
+# Pi would send Gemini 4 a token budget, which the gateway rejects with 400, so
+# "reasoning" stays unset and the gateway's default level applies. The context is
+# kept below the 1M limit because every turn resends it.
+GEMINI = {"input": ["text", "image"], "contextWindow": 262144, "maxTokens": 65536}
+MODEL_SETTINGS = {
+    "gemini-4-": GEMINI,
+    "gemini-helium": GEMINI,
     # With thinking off, Gemma can open an empty thought and end its turn without
     # a reply or tool call.
     "gemma-": {
@@ -168,9 +175,9 @@ def in_catalog(name: str, model: str, env: dict[str, str]) -> bool:
   return any(line.split()[:2] == [name, model] for line in out.splitlines())
 
 
-def self_hosted(model: str) -> dict[str, Any]:
-  """Returns the `SELF_HOSTED` settings for `model`, or an empty dictionary."""
-  return next((v for k, v in SELF_HOSTED.items() if model.startswith(k)), {})
+def model_settings(model: str) -> dict[str, Any]:
+  """Returns the `MODEL_SETTINGS` settings for `model`, or an empty dictionary."""
+  return next((v for k, v in MODEL_SETTINGS.items() if model.startswith(k)), {})
 
 
 def configure(
@@ -196,7 +203,7 @@ def configure(
   # `pi --list-models` reads the provider here
   models.write_text(json.dumps({"providers": {name: config}}))
   if not in_catalog(name, model, env):
-    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **self_hosted(model)}]
+    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **model_settings(model)}]
     models.write_text(json.dumps({"providers": {name: config}}))
   settings = {
       "defaultProjectTrust": "never",
@@ -204,7 +211,7 @@ def configure(
       "cacheWarming": "off",
       "retry": {"maxRetries": 6, "maxAgentDelayMs": 60000},
   }
-  if limit := self_hosted(model).get("maxTokens"):
+  if limit := model_settings(model).get("maxTokens"):
     # Pi limits a compaction summary to a share of this reserve
     settings["compaction"] = {"reserveTokens": limit}
   (agent_dir / "settings.json").write_text(json.dumps(settings))
@@ -335,7 +342,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           configure, agent_dir, relay, session, env
       )
       level = thinking if tools else "low"
-      switch = bool(self_hosted(model))
+      switch = "reasoning" in model_settings(model)
       if switch and level == "low":
         level = "off"
       argv = [
