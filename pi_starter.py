@@ -62,14 +62,30 @@ COMPAT = {
 }
 # A model pi's catalog does not know gets these limits; tune them for yours.
 UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
-# With thinking off, Gemma can open an empty thought and end its turn without a
-# reply or tool call. Its chat template takes a switch, not an effort level.
-GEMMA = {
-    "reasoning": True,
-    "compat": {
-        "supportsDeveloperRole": False,
-        "thinkingFormat": "chat-template",
-        "chatTemplateKwargs": {"enable_thinking": {"$var": "thinking.enabled"}},
+# Self-hosted models by name prefix. Their chat templates take a thinking switch,
+# not an effort level, so "low" turns thinking off for them.
+SELF_HOSTED = {
+    # With thinking off, Gemma can open an empty thought and end its turn without
+    # a reply or tool call.
+    "gemma-": {
+        "reasoning": True,
+        "compat": {
+            "supportsDeveloperRole": False,
+            "thinkingFormat": "chat-template",
+            "chatTemplateKwargs": {"enable_thinking": {"$var": "thinking.enabled"}},
+        },
+    },
+    # Pi drops every image for a model without image input, and a 16k reply limit
+    # cuts off this model's reasoning before it can call a tool.
+    "qwen4-": {
+        "input": ["text", "image"],
+        "contextWindow": 262144,
+        "maxTokens": 65536,
+        "reasoning": True,
+        "compat": {
+            "supportsDeveloperRole": False,
+            "thinkingFormat": "qwen-chat-template",
+        },
     },
 }
 # A reply cut off at the output limit ends pi, so resume the session this often.
@@ -152,6 +168,11 @@ def in_catalog(name: str, model: str, env: dict[str, str]) -> bool:
   return any(line.split()[:2] == [name, model] for line in out.splitlines())
 
 
+def self_hosted(model: str) -> dict[str, Any]:
+  """Returns the `SELF_HOSTED` settings for `model`, or an empty dictionary."""
+  return next((v for k, v in SELF_HOSTED.items() if model.startswith(k)), {})
+
+
 def configure(
     agent_dir: pathlib.Path,
     relay: taskbridge.Relay,
@@ -175,8 +196,7 @@ def configure(
   # `pi --list-models` reads the provider here
   models.write_text(json.dumps({"providers": {name: config}}))
   if not in_catalog(name, model, env):
-    extra = GEMMA if model.startswith("gemma-") else {}
-    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **extra}]
+    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL, **self_hosted(model)}]
     models.write_text(json.dumps({"providers": {name: config}}))
   settings = {
       "defaultProjectTrust": "never",
@@ -184,6 +204,9 @@ def configure(
       "cacheWarming": "off",
       "retry": {"maxRetries": 6, "maxAgentDelayMs": 60000},
   }
+  if limit := self_hosted(model).get("maxTokens"):
+    # Pi limits a compaction summary to a share of this reserve
+    settings["compaction"] = {"reserveTokens": limit}
   (agent_dir / "settings.json").write_text(json.dumps(settings))
   servers = {
       s["name"]: {"url": relay.mcp_url(s["name"]), "timeout": 300}
@@ -311,6 +334,10 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
       name, model = await asyncio.to_thread(
           configure, agent_dir, relay, session, env
       )
+      level = thinking if tools else "low"
+      switch = bool(self_hosted(model))
+      if switch and level == "low":
+        level = "off"
       argv = [
           PI,
           "--print",
@@ -327,7 +354,7 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
           "--model",
           model,
           "--thinking",
-          thinking if tools else "low",
+          level,
           "--append-system-prompt",
           NOTE.format(workdir=session.workdir) if note is None else note,
       ]
@@ -365,14 +392,14 @@ async def solve(session: taskbridge.Session, *, instruction: str | None = None,
         )
         if not resumes:
           argv.append("--continue")
-        level = argv.index("--thinking") + 1
-        if truncated and model.startswith("gemma-"):
+        flag = argv.index("--thinking") + 1
+        if truncated and switch:
           # pi drops the truncated thought, so thinking again repeats it
-          argv[level] = "off"
+          argv[flag] = "off"
         elif truncated and thinking == THINKING:
-          argv[level] = "medium"
-        elif empty and argv[level] == "off":
-          argv[level] = thinking
+          argv[flag] = "medium"
+        elif empty and argv[flag] == "off":
+          argv[flag] = thinking
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"

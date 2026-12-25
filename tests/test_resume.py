@@ -55,10 +55,14 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
     _, calls = await self.run_solve(["length", "stop"], thinking="low")
     self.assertEqual(calls[1][0][calls[1][0].index("--thinking") + 1], "low")
 
-  async def test_gemma_resumes_without_thinking_until_a_reply_is_empty(self):
-    _, calls = await self.run_solve(["length", "empty", "stop"], model="gemma-4-26b")
-    levels = [c[0][c[0].index("--thinking") + 1] for c in calls]
-    self.assertEqual(levels, [pi_starter.THINKING, "off", pi_starter.THINKING])
+  async def test_self_hosted_models_resume_without_thinking_until_a_reply_is_empty(self):
+    for model in ("gemma-4-26b", "qwen4-35b-a3b"):
+      _, calls = await self.run_solve(["length", "empty", "stop"], model=model)
+      levels = [c[0][c[0].index("--thinking") + 1] for c in calls]
+      self.assertEqual(levels, [pi_starter.THINKING, "off", pi_starter.THINKING])
+      for extra in ({"thinking": "low"}, {"tools": False}):
+        _, calls = await self.run_solve(["stop"], model=model, **extra)
+        self.assertEqual(calls[0][0][calls[0][0].index("--thinking") + 1], "off")
 
   async def test_resumes_are_bounded(self):
     _, calls = await self.run_solve(["length"] * 10)
@@ -108,14 +112,21 @@ class ResumeAfterTruncation(unittest.IsolatedAsyncioTestCase):
 
 
 class ModelConfiguration(unittest.TestCase):
-  def test_only_gemma_gets_the_thinking_switch(self):
-    for model, expected in (("gemma-4-26b", True), ("gpt-oss-120b", False)):
+  def test_self_hosted_models_get_their_own_settings(self):
+    for model, switch, images, reserve in (
+        ("gemma-4-26b", True, False, None),
+        ("qwen4-35b-a3b", True, True, 65536),
+        ("gpt-oss-120b", False, False, None),
+    ):
       with tempfile.TemporaryDirectory() as tmp, \
           patch.dict(os.environ, {"MODEL_NAME": model, "MODEL_BASE_URL": "http://m/v1"}, clear=True), \
           patch.object(pi_starter, "in_catalog", return_value=False):
         pi_starter.configure(pathlib.Path(tmp), MagicMock(), session(), {})
         entry = json.loads((pathlib.Path(tmp) / "models.json").read_text())["providers"]["model"]["models"][0]
-      self.assertEqual("compat" in entry, expected)
+        settings = json.loads((pathlib.Path(tmp) / "settings.json").read_text())
+      self.assertEqual("compat" in entry, switch)
+      self.assertEqual("image" in entry["input"], images)
+      self.assertEqual(settings.get("compaction", {}).get("reserveTokens"), reserve)
 
 
 if __name__ == "__main__":

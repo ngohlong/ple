@@ -744,7 +744,7 @@ async def solve_archive(session, target):
     remaining = session.time_left()
     reserve = min(900, remaining * 0.2) if remaining is not None else 900
     try:
-        async with asyncio.timeout(600 if bounded else None):
+        async with asyncio.timeout(900 if bounded else None):
             summary = await pi_starter.solve(session, note=note, reserve=reserve)
     except (RuntimeError, taskbridge.TaskError, TimeoutError) as exc:
         summary = f"Primary pass interrupted ({type(exc).__name__})"
@@ -764,7 +764,6 @@ async def solve_archive(session, target):
         if complete and not await audit(session, session.workdir, [check]):
             await session.log("Delivery ZIP verified after writer review: " + target)
             return await finish(summary + "\nVerified the complete archive after staging.")
-        budget = min(budget, 300)
     if budget >= 60:
         session.final_message = ""
         recovery = (
