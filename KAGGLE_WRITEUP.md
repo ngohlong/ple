@@ -25,17 +25,17 @@ We compared the LAB package with the order in which an engineer would normally c
 | Engineer's check | What the agent delivered |
 |---|---|
 | Fix the weather basis from the governing document | 78°F design wet-bulb temperature on the drawing, 43°F in the workbook |
-| Confirm the heat balance | 17.3 million BTU/h at 3,820 gpm implies a 9.1°F range. The workbook states 10°F |
-| Check that each water term is plausible | Evaporation 1.5 kgal, drift 2,798.9 kgal |
-| Compare peak demand with electrical capacity | 793.5 kW against 500 kW spare, on the same sheet |
+| Confirm the heat balance | 17.3 million BTU/h at 3,820 gpm implies a range of about 9.1°F. The workbook states 10°F |
+| Check that each water term is plausible | Evaporation 1.5 kgal, drift 2,798.9 kgal, blowdown 799.7 kgal |
+| Compare peak demand with spare capacity, which the brief sets as its limit | 793.5 kW against 500 kW, on the same sheet |
 
-Wet-bulb temperature limits how cold a tower can make its water. Copying either value across both documents would clear a consistency warning without resolving the source question. The water terms are the subtler failure. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent's terms are reversed in scale, yet they add up exactly to its reported makeup. A sum check passes. A check of physical plausibility does not.
+Wet-bulb temperature limits how cold a tower can make its water. Copying either value across both documents would clear a consistency warning without resolving the source question. The water terms are the subtler failure. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent's evaporation and drift are reversed in scale, yet the three terms add up to its reported makeup. A sum check passes. A check of physical plausibility does not.
 
 The agent held the required file structure and populated 180 scenarios. It never stopped at a number that should have ended the design. This is our reading of the files, not a licensed review.
 
 ## How the harness works
 
-![Six stages from reading the brief through archive review](figures/01-architecture.png)
+![Runtime components and the three task routes, with model calls and Python checks marked](figures/01-architecture.png)
 
 The harness builds on the [Pi starter](https://github.com/physical-engineerings-last-exam/submission-template/tree/22c26a93a9e4974b16e4351faab0e860ff9fb24f). It communicates through the evaluation kit’s task bridge. The brief determines the workflow.
 
@@ -107,11 +107,11 @@ Separately from the four committed exports, we measured all 29 tasks at `50d27b6
 
 Empty exports consumed 13,238 seconds, or 41.9% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
 
-We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each image read was replaced by a placeholder, and three different reasoning levels produced identical requests. In the baseline, the agent opened 12 images across seven tasks and saw none of them. Three tasks supply their drawings as image sheets: two routing tasks and the device takeoff. All three ended with empty exports. The cooling water brief warns that some source documents have no text layer and must be read as images. Our logs contain no message in which the agent said that it could not see them. The corrected settings have no measured score yet.
+We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each image read was replaced by a placeholder, and three different reasoning levels produced identical requests. In the baseline, the agent made 12 image reads across seven tasks, some of them repeats, and Pi passed none of the images to the model. Three tasks supply their drawings as image sheets: two routing tasks and the device takeoff. All three ended with empty exports. The cooling water brief warns that some source documents have no text layer and must be read as images. Our logs contain no message in which the agent said that it could not see an image. The corrected settings have no measured score yet.
 
-Extra compute bought little. The 22 tasks that used at most 5 million tokens each earned 92% of the summed score. The seven larger tasks used 75.5% of all tokens and earned the remaining 8%. This is a retrospective split of one run, so it does not show what a hard limit would have scored.
+Score and compute were concentrated in different tasks. The 22 tasks that used at most 5 million tokens each earned 92% of the summed score. The seven larger tasks used 75.5% of all tokens and earned the remaining 8%. This is a retrospective split of one run, so it does not show what a hard limit would have scored.
 
-The data hall device takeoff accounted for 6,714 of those seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass. We also lowered reasoning effort during early delivery, but in those runs the setting never reached the local model. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
+The data hall device takeoff accounted for 6,714 of the 13,238 empty-export seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass. We also lowered reasoning effort during early delivery, but in those runs the setting never reached the local model. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
 
 The current code clarifies bare filenames for writers, protects unique drawing and workbook pairs during revision, and recovers empty archives only from complete staging. The clearest lesson came from the five-file failure. A missing drawing should delay a drawing comparison. It should never delay counting the hours in a workbook.
 
