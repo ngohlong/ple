@@ -1,118 +1,120 @@
-# Eight files, one water balance that didn’t add up
+# Our agent could not see the drawings, so it wrote a PNG decoder
 
-Our agent delivered all eight files for a cooling tower replacement in 30 minutes. Its local score was **0.135714 out of 1**. One workbook reported 3.6 million gallons of annual makeup water. Its own operating scenarios implied 8.2 million.
+Three development tasks supply their drawings as image sheets. Our agent opened them, but the model behind it received no images. It did not report a problem. It wrote its own PNG decoder in Python, scanned for blocks of color, and inferred equipment rows from pixel positions. By keyword count, 359 of its 587 tool calls in these three tasks concerned images. The longest attempt ran for 112 minutes. All three hit the reply limit and ended with empty exports.
 
-We found two places to intervene. Test each calculation as soon as its workbook exists. Then test the relationships between files when the package is complete. Our harness originally waited for the whole package before checking those relationships. The next run showed exactly what that decision cost us.
+Nothing crashed and nothing warned us. The cause of the blindness was one missing setting. Our agent runtime treats any model that it does not recognize as text only. We found the same silent fault three times: for Qwen4, for Gemma 4 and for the Gemini 4 family. After this fix and other changes, the mean local score on the 29 development tasks went from 0.203 to 0.324 with Qwen4-35B-A3B. Each version has one scored result per task.
 
-## Start with a number an engineer can challenge
+The same default also cut every model reply at 16,384 tokens. Ten baseline tasks had delivered nothing, and all ten had hit that limit. We raised it to 32,768 and made the harness resume a reply that was cut off. Limit hits fell from 29 to 8. Seven of the ten tasks now score, and they account for 55% of the gain. The seven baseline tasks that had opened an image account for 16%. The two groups share two tasks, and we did not test each change alone, so these shares do not prove a cause.
 
-Cooling towers lose water through evaporation, drift and deliberate discharge. The replacement supply is called makeup water. Its annual volume affects both the water bill and the comparison between equipment options.
+**The lesson for agent builders: test what the model receives, not what the agent says it did.**
 
-An engineer reviewing the design could ask a question before opening a vendor catalog. Does the annual volume equal the sum of the individual operating periods? For each period, multiply makeup flow in gallons per minute by hours and by 60. Divide the sum by 1,000 to report thousands of gallons (kgal).
+## How the harness works
 
-We reopened the three calculation workbooks from pilot `5dc7cd3` and summed all 180 rows in each OffDesign sheet.
+![Runtime components and the three task routes, with model calls and Python checks marked](figures/01-architecture.png)
 
-| Plant | Reported kgal | Recomputed kgal | Difference |
-|---|---:|---:|---:|
-| ANNEX | 10,138.8 | 10,663.0 | +524.2 |
-| CUP | 10,138.8 | 10,649.8 | +511.0 |
-| LAB | 3,600.1 | 8,197.4 | +4,597.3 |
+The harness builds on the [Pi starter](https://github.com/physical-engineerings-last-exam/submission-template/tree/22c26a93a9e4974b16e4351faab0e860ff9fb24f). The brief selects one of three routes.
 
-LAB’s discrepancy alone exceeds its entire reported annual volume. This check identifies a conflict. It cannot establish which input is correct.
+- **Drawing takeoffs:** a separate session counts devices first. The main session does not see that count until its own work is checked.
+- **ZIP packages:** writers generate Python scripts. The harness checks the syntax, runs each script and reopens each file. If delivery fails, it packages the completed files.
+- **Other tasks:** one session works directly in the task container.
 
-We compared the LAB package with the order in which an engineer would normally check it.
+Python checks file names, archive integrity, arithmetic and agreement between drawings and workbooks. These checks do not call a model.
+
+## One package against an engineer's review
+
+The cooling tower task asks for eight files that replace three rooftop plants. An early version delivered all eight in 30 minutes and scored 0.136. That package is in the repository history at the harness commit below. We compared its laboratory plant with the order in which an engineer would normally check it.
 
 | Engineer's check | What the agent delivered |
 |---|---|
 | Fix the weather basis from the governing document | 78°F design wet-bulb temperature on the drawing, 43°F in the workbook |
 | Confirm the heat balance | 17.3 million BTU/h at 3,820 gpm implies a range of about 9.1°F. The workbook states 10°F |
 | Check that each water term is plausible | Evaporation 1.5 kgal, drift 2,798.9 kgal, blowdown 799.7 kgal |
+| Recompute the annual total | Reported makeup 3,600 kgal. Its own 180 scenarios sum to 8,197 kgal |
 | Compare peak demand with spare capacity, which the brief sets as its limit | 793.5 kW against 500 kW, on the same sheet |
 
-Wet-bulb temperature limits how cold a tower can make its water. Copying either value across both documents would clear a consistency warning without resolving the source question. The water terms are the subtler failure. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent's evaporation and drift are reversed in scale, yet the three terms add up to its reported makeup. A sum check passes. A check of physical plausibility does not.
+Wet-bulb temperature limits how cold a tower can make its water. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.**
 
-The agent held the required file structure and populated 180 scenarios. It never stopped at a number that should have ended the design. This is our reading of the files, not a licensed review.
+The agent handled structure well: required sheets, required columns, 180 scenarios. It never stopped at a number that should have ended the design. This is our reading of the files, not a licensed review.
 
-## How the harness works
+## What failed, and what did not help
 
-![Runtime components and the three task routes, with model calls and Python checks marked](figures/01-architecture.png)
+![Outcomes of the 29 development tasks](figures/03-coverage.png)
 
-The harness builds on the [Pi starter](https://github.com/physical-engineerings-last-exam/submission-template/tree/22c26a93a9e4974b16e4351faab0e860ff9fb24f). It communicates through the evaluation kit’s task bridge. The brief determines the workflow.
+| Outcome on 29 tasks | Baseline | Now |
+|---|---:|---:|
+| Positive score | 16 | 25 |
+| Zero, files delivered | 3 | 3 |
+| Zero, nothing delivered | 10 | 1 |
 
-For repeated drawing and workbook packages, a bounded research pass retains excerpts even if it times out. Writers generate Python scripts with tool calls disabled. The harness checks syntax before execution. Helpers reopen files before moving them into a staging folder. If delivery fails, the harness can package completed work from that folder.
+Against the baseline, 18 tasks improved, 7 fell and 4 stayed at 0. The largest fall was 0.256. Two tasks supplied 39% of the total gain.
 
-For supported drawing takeoffs, a fresh session counts devices. We withhold that tally while the main session builds the deliverable. A ledger can balance when both the ledger and the bill of materials omit the same device. A second count can expose that omission, although both sessions share the model and source files.
+**Six hours without a first draft.** The one empty result is a site model for a data center campus. The agent made 1,729 model requests and used 238 million tokens, 37% of the run. It moved buildings around a plan until the time limit. The IFC file that it had to fill was still the supplied template. Its last message was "Let me run the final comprehensive verification".
 
-## A controlled failure
+**Silence about missing input.** In the baseline, the agent made 12 image reads across seven tasks, and none reached the model. Our logs contain no message in which it said that it could not see an image. Gemma, when blind, opened one drawing three times, searched the PNG file for text, and delivered an empty template that it called "structurally sound".
 
-We made two temporary copies of the eight-file package. We omitted only the LAB drawing from one copy and rebuilt both ZIPs. We ran the same archive checker twice on each copy, changing only whether it received the list of required files.
+**Sight was not enough.** With images working, Gemma copied three service cross-sections from a drawing schedule exactly: 683 × 127, 128 × 147 and 114 mm. In that same unfinished run it laid out a 27-metre hall on a 60-metre grid. In the full run it scored 0 on this task. The brief names a validation command to run before submission. The agent did not run it, claimed a clash-free model, and the grader found 214 schema violations.
 
-| Package | Integrity check alone | Integrity plus eight required names |
-|---|---|---|
-| Original contents | Pass | Pass |
-| LAB drawing omitted | Pass | Fail, missing CT_SCHEDULE_LAB.dxf |
+**A setting that did nothing.** We lowered reasoning effort to speed up early delivery. Captured requests later showed that three effort levels produced identical requests for our local model.
 
-The stronger check detected the omission without a model call. It still accepted the original package with the water discrepancy. The two checks answer different questions.
+**A check that was too late.** Our package review waited for all eight files. In one run three drawings were missing, so the review never ran, although the finished workbooks already described a year of 9,989 hours.
 
-## Where the time went
+**The failures that survived the fixes.** With images, Qwen4 still scored 0 on both routing tasks, and both final messages claimed success.
 
-![Local score against elapsed minutes for eight heat-rejection pilots](figures/02-compute.png)
+- *It explained the error away.* The validator told the agent that its model used an abstract entity. The agent wrote "This is a known IFC4 quirk", ran the validator again, saw the same message, and reported "Valid IFC4". The grader rejected the file with 343 violations, starting with that entity.
+- *Its check shared its mistake.* The second model declares millimetres but stores metres, so the hall is 1,000 times too small. The agent's own checker multiplied by 1,000 again, and its report says "All gates pass". The grader measured 98 mm of routes. The reference length is 191 m.
 
-Four runs illustrate how the failure moved through the workflow. Each used the same heat-rejection task and local model.
+**A check that the agent writes itself can repeat the agent's error.**
 
-| Revision | Minutes | Input tokens | Output tokens | Files | Score |
-|---|---:|---:|---:|---:|---:|
-| e6914ca | 119.7 | 40,338,696 | 465,152 | 0/8 | 0 |
-| d6fe284 | 28.6 | 8,678,760 | 242,708 | 1/8 | 0 |
-| 5dc7cd3 | 30.2 | 12,205,102 | 144,502 | 8/8 | 0.135714 |
-| 38bef46 | 29.4 | 13,673,647 | 145,973 | 5/8 | 0 |
+## Two models, one harness
 
-The first run was still reading references during recovery. The second bounded research, but the writers passed missing-response messages and Markdown fences to Python. Only the register survived. After response validation and retries, the third run produced all eight files with help from recovery.
+Both models ran the same commit, dataset revision and time limits on self-hosted servers. Qwen4 judged both.
 
-In the fourth run, the drawing writer referenced an undefined variable, violated the filename contract on retry, then returned an unterminated string. The workbook writer recovered. Both the primary pass and ZIP recovery timed out. All three drawings were missing, so the new paired reviewer never ran.
+| Metric | Qwen4-35B-A3B | Gemma 4 26B |
+|---|---:|---:|
+| Tasks measured | 29 | 29 |
+| Mean score | 0.324 | 0.065 |
+| Positive | 25 | 20 |
+| Zero, files delivered | 3 | 9 |
+| Zero, nothing delivered | 1 | 0 |
+| Median tokens per task | 4.6 million | 2.7 million |
+| Total tokens | 651 million | 129 million |
 
-Yet the workbooks already contained a detectable failure. Each had 20 scenarios against a minimum of 40. Each represented **9,989 hours**, exceeding a 365-day year by 1,229 hours. The next check to move earlier is a comparison of row count and total duration against the brief, before waiting for drawings.
+Gemma always delivered something. Its problem was the content.
 
-The longest run took nearly four times as long as the complete delivery. Revisions changed, and input counts include cached tokens. Elapsed time is a compute proxy. These observations cannot establish dollar cost, a scaling plateau or a causal effect of a larger budget.
+**Solar supplemental review (0.909 against 0.013).** The procedure requires the lowest daytime load over twelve complete months. Qwen4 found 2,400 kW, passed that one screen, and marked the other four inconclusive because the records were missing. It sent the project to a study agreement. Gemma took 4,071 kW from the most recent days only, checked one screen of five, and let the project proceed. Those are opposite decisions on the same records.
 
-## Coverage and reproducibility
+**Fill compaction (0.417 against 0.111).** Both models rejected the fill, and both noticed that the laboratory had used the wrong test standard. Only Qwen4 noticed that the fill came from a stockpile with no laboratory reference of its own. It then judged the fill against the other source's reference anyway and marked two of four locations as passed. Gemma called that reference the governing one. **A correct verdict can hide a missing reason.**
 
-![Four tasks with pilot evidence, 25 unmeasured, and counts of zero and positive scores](figures/03-coverage.png)
+Gemma ran as a 4-bit version on a different GPU. Differences therefore mix model, quantization and hardware, and we do not compare run times. Qwen4 may also favor its own outputs as a judge.
 
-Across 25 pilot directories, 28 attempts received measurements. Seven scored above zero, 21 scored zero and one additional attempt never ran. Both launches of the 29-task suite exhausted disk space during setup. Neither yielded a benchmark score.
+## Where the compute went
 
-The kit imported one selected positive example per task from earlier runs. These are the highest observed local scores, selected retrospectively. Selection favors tasks with more attempts. The [manifest](artifacts/manifest.json) records each run’s provenance.
+![Score against tokens per task, and score retained at each token budget](figures/02-compute.png)
 
-| Task | Measured attempts | Archived revision | Local score |
-|---|---:|---|---:|
-| Device takeoff | 16 | 3cf4e19 | 0.191304 |
-| Division 26 specifications | 3 | 2a5a443 | 0.211766 |
-| Heat rejection | 8 | 5dc7cd3 | 0.135714 |
-| Wind diaphragm shear | 1 | 842c477 | 0.152381 |
+Fifteen tasks used at most 5 million tokens each. They earned 72% of the summed score with 4% of all tokens. The seven tasks above 30 million tokens used 76% of all tokens and earned 6%. A budget of 27.8 million tokens per task keeps 91% of the score.
 
-The takeoff export used dataset revision `9ca4de83`. The other three used `cff3e546`. The kit reports four usable exports and 25 missing tasks. Missing tasks count as zero under the [artifact rules](https://github.com/ngohlong/ple/blob/5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2/docs/artifacts.md). The harness has changed since these runs.
+This is a retrospective split. It does not show what a hard limit would have scored. The four tasks at zero used 55% of all tokens. If they only reached the 0.375 average of the other 25, the mean would rise from 0.324 to 0.375. The larger reserve is in tasks that already score: 22 of the 25 are at or below 0.52.
 
-| Model | Role | Evidence |
-|---|---|---|
-| Qwen4-35B-A3B via vLLM | Local agent and configured judge | Four development tasks across revisions |
-| Claude Opus 5.5 | Sponsored competition configuration | No measured run here |
+## What produced these artifacts
 
-We generated every committed development artifact with Qwen4-35B-A3B on our own vLLM server, through `eval/run.py`. The same model judged the rubric tasks. We then declared `google-cloud/claude-opus-5-5` in `submission.yaml` for Stage 2. The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows this switch when the writeup documents it. The manifest therefore names Qwen, and no local score here describes Opus 5.5.
+| Item | Value |
+|---|---|
+| Harness commit of the artifacts | `afedd7be7fefb1d42c9aa1eb0c1b3ee52fd4d439` |
+| Generating model | Qwen4-35B-A3B, self-hosted with vLLM |
+| Local judge | Qwen4-35B-A3B, self-hosted |
+| Dataset revision | `cff3e546` |
+| Declared Stage 2 model | `google-cloud/claude-opus-5-5` |
 
-Using the same model for generation and rubric judging can introduce bias. We have no full 29-task comparison between models. A fair comparison would hold the harness, task revision and time budget fixed, and record missing deliveries alongside paired scores.
+Local runs changed only `submission.yaml`, to point at the self-hosted model. The manifest therefore names a local commit, `4b6040d`. The baseline is commit `5c6520a`. We changed author details in the history after the runs. This changed commit numbers but no files. Six baseline tasks and six Gemma tasks come from a later attempt, because their environments had failed to build before the model started.
 
-## Follow-up on delivery failures
+As a check, we graded the exported files again in fresh containers with the same judge. The mean was 0.317, and no scoring task dropped to 0. Seven tasks changed, by up to 0.195, although their files did not. The judge itself therefore adds noise.
 
-Separately from the four committed exports, we measured all 29 tasks at `50d27b6` on dataset `cff3e546`. We combined the first valid measurement per task across a local Qwen4-35B-A3B run and its retries, through 24 December. Three tasks earned partial credit on retry, including the emergency spillway check (0.567568). Three other tasks failed their service health checks before the agent could start. We rebuilt their images and measured them on 24 December. Of all 29 tasks, sixteen earned partial credit, three scored zero with files, and ten produced empty exports. The local mean was 0.202919.
+We reran two Qwen4 tasks once on the same commit, under a rule that we wrote down before the reruns. A server outage had cut off `data-center-site-model`, which scored 0 both times. Other jobs had slowed the server during `heat-rejection-life-cycle-cost`, which went from 0 to 0.221. The runner flagged only the first; the second was our decision. Without the reruns the mean is 0.316.
 
-Empty exports consumed 13,238 seconds, or 41.9% of measured runtime. All ten runs hit an output length limit at least once. That association alone cannot explain why delivery failed.
+The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows a different generating model when the writeup documents it. We have no measured run of the declared model. We tested its request format offline only. The manifest names Qwen4, and no local score here describes the declared model.
 
-We later found a configuration error in our own setup. Pi treated the self-hosted model as text only and capped each reply at 16,384 tokens. We captured real Pi requests against a stub server. Each image read was replaced by a placeholder, and three different reasoning levels produced identical requests. In the baseline, the agent made 12 image reads across seven tasks, some of them repeats, and Pi passed none of the images to the model. Three tasks supply their drawings as image sheets: two routing tasks and the device takeoff. All three ended with empty exports. The cooling water brief warns that some source documents have no text layer and must be read as images. Our logs contain no message in which the agent said that it could not see an image. The corrected settings have no measured score yet.
+## What we would do next
 
-Score and compute were concentrated in different tasks. The 22 tasks that used at most 5 million tokens each earned 92% of the summed score. The seven larger tasks used 75.5% of all tokens and earned the remaining 8%. This is a retrospective split of one run, so it does not show what a hard limit would have scored.
-
-The data hall device takeoff accounted for 6,714 of the 13,238 empty-export seconds. The early pass timed out without a delivery receipt. Its prompt asked for a usable package and three audit tables in the same pass. We moved the tables to the main pass. We also lowered reasoning effort during early delivery, but in those runs the setting never reached the local model. A matched rerun must establish whether the package arrives sooner and whether its quantities remain accurate.
-
-The current code clarifies bare filenames for writers, protects unique drawing and workbook pairs during revision, and recovers empty archives only from complete staging. The clearest lesson came from the five-file failure. A missing drawing should delay a drawing comparison. It should never delay counting the hours in a workbook.
+Require a valid first version of each file early, and improve it from there. Run every check that a brief names before the agent may finish. Test physical plausibility as soon as one workbook exists. And start each run with one image that the model must describe correctly.
 
 *Writeup and figures licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*

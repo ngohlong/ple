@@ -1,0 +1,14 @@
+Done. Here's what I delivered and how I got there.
+
+## The call
+**The request is not confirmed as requested.** The Program Office cannot confirm the 3.0 MW published availability on Feeder ALN-108, and cannot confirm capacity for the 3 MW project:
+
+- **Published baseline:** HCM-2024-Q2 (05/15/2024) shows ALN-108 at 3.0 MW published available, pure generation, last study 04/2024.
+- **Basis for adjustment:** the map's own Applicability provision — pre-application capacity responses are prepared against the published value *as adjusted for queue entries added since publication*, with the Program Office's active-queue register as the record of that activity.
+- **Post-publication netting (Active Queue Report 07/14/2025):** PXA-2024-0231 Grantwyck Solar 1.2 MW (queued 09/18/2024) — the entry already netted in the 10/15/2024 interim update — plus PXA-2025-0044 Cindermere 1.0 MW (queued 02/06/2025), which post-dates that study. No ALN-108 withdrawals or holds on the 07/14/2025 records.
+- **Working available capacity: 3.0 − 1.2 − 1.0 = 0.8 MW.** The 3 MW request exceeds headroom by 2.2 MW; Distribution Planning's own study (PLN-ALN-108-2024-10) requires a full feeder-level planning study for any consequential project on ALN-108. DER category alignment (pure generation) is confirmed; upgrade indications can't be determined until the re-study.
+
+## Deliverables
+- **`/filesystem/ALN-108_PreApplication_Response.docx`** — the response letter (doc no. RESP-ALN-108-2025-07, dated 07/14/2025), with the decision up front, records reviewed, the netting computation with a queue table, six numbered determinations each with its cited basis, next steps for Northline, and Appendix A reproducing the case-tracking entry.
+- **Filed in the document store's Program Office correspondence folder:** copy at `/filesystem/Correspondence/2025-07-14_Northline_ALN-108_PreApp_Response.docx` (verified visible to the document-store tooling).
+- **Case tracking:** no pre-application case register existed in the records, so I established one — `/filesystem/Correspondence/PreApplication_Case_Tracking_Log.xlsx`. Case **PREAPP-2025-0702-ALN108** is recorded with the determination, basis, and status **CLOSED 07/14/2025**, and four follow-ups are logged against it: (1) priority ALN-108 hosting-capacity refresh requested from Distribution Planning per the HCM refresh criteria and tasking memo §3.7, before the 08/15/2025 League response; (2) updated interim figure (0.8 MW) to supersede the stale 1.8 MW interim figure; (3) Regulatory Affairs coordination so the League response reflects the ALN-108 position; (4) scheduling the pre-application dialogue meeting on applicant confirmation.
