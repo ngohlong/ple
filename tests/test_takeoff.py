@@ -13,7 +13,7 @@ class TakeoffCheckpoint(unittest.IsolatedAsyncioTestCase):
         session.exec.return_value = {"exit_code": 0}
         with patch.object(harness.pi_starter, "solve",
                           side_effect=[TimeoutError(), "saved", "finished"]) as solve:
-            self.assertEqual(await harness.solve(session), "finished")
+            self.assertEqual(await harness.deliver(session), "finished")
         _, checkpoint, main = solve.await_args_list
         self.assertIn("delivery.path", checkpoint.kwargs["note"])
         self.assertIn("absolute path on one line", checkpoint.kwargs["note"])

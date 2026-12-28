@@ -10,13 +10,16 @@ import re
 import secrets
 import shlex
 
+import cross_check
 import pi_starter
 import taskbridge
 from coverage_check import parse_count
 from render_members import scenario_rules
 
 HERE = Path(__file__).resolve().parent
-TAKEOFF = re.compile(r"\btake[\s-]?off\b|\bbill of materials\b", re.I)
+# Only a heading or a short brief states the job. Longer briefs mention a takeoff in passing.
+TAKEOFF = re.compile(r"^#[^\n]*(?:\btake[\s-]?off\b|\bbill of materials\b)", re.I | re.M)
+TAKEOFF_BRIEF = re.compile(r"\btake[\s-]?off\b|\bbill of materials\b", re.I)
 DRAWING = re.compile(r"\b(?:device|drawing|plan|sheet|symbol|fixture)s?\b", re.I)
 
 COUNT_NOTE = """You are the independent drawing reviewer. Use the original task only to establish
@@ -805,8 +808,19 @@ async def solve_archive(session, target):
     return summary + "\nDelivery issue: " + findings[0]
 
 
+def is_takeoff(instruction):
+    named = TAKEOFF.search(instruction) or len(instruction) < 2500 and TAKEOFF_BRIEF.search(instruction)
+    return bool(named and DRAWING.search(instruction))
+
+
 async def solve(session):
-    if not (TAKEOFF.search(session.instruction) and DRAWING.search(session.instruction)):
+    if is_takeoff(session.instruction):
+        return await deliver(session)
+    return await cross_check.solve(session, deliver)
+
+
+async def deliver(session):
+    if not is_takeoff(session.instruction):
         paths = set(re.findall(r"(?<![\w./-])(?:/[\w.-]+)*/submission\.zip\b", session.instruction))
         if len(paths) == 1:
             target = Path(paths.pop())
