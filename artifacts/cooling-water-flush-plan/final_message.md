@@ -1,14 +1,18 @@
-The PCW flush MOP package is complete and delivered.
+The delivered package is verified. Final state of the work:
 
-**Delivered:** `/filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip` (17.7 KB, 7 members, integrity verified)
+## What was delivered and where
 
-**Contents:**
-- **flush_plan.csv** — 52 rows (8 circuits × stages), full hydraulic detail per circuit/skid
-- **chemistry_plan.csv** — 40 dosing rows (cleaners, dispersant, passivation, turnover chemistry) with whole-package quantities
-- **acceptance_matrix.csv** — 76 gate rows (RINSE, PASSIVATION, DISCHARGE, TURNOVER, FLUSH, HYDROSTATIC)
-- **schedule.csv** — 53 activities, 2 crews, 3 skids, no overlaps, all TM milestones met, no day over water cap
-- **resources.json** — skid assignment, water/discharge profiles, power check, chemical orders, cost breakdown (total **$168,115**)
-- **constraint_register.csv** — 30 rows citing project docs + clauses, no cancelled-document authority
-- **MOP.md** — design basis, per-circuit governing constraints with margins, execution sequence, safety (29 CFR 1910.1200), rejected documents
+**`/filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip`** — 7 root-level members, integrity-tested, freshly extract-verified, loose copies in `output/` byte-identical to the zip. Checks scripts kept in `/tmp/ple-keep-c7308b42f8d567eb/work/` (`recheck.py`, plus the prior `verify.py`).
 
-**Key engineering decisions:** molybdate-azole program (C1–C5, C7), polysilicate-azole (C6, aluminium), neutral polysilicate with DRAIN_AND_REFILL turnover (C8, galvanized pH ≤ 8.5); nitrite programs excluded (Cl+SO₄ = 860 > 800 ppm); hydrostatic tests only for C3/C5/C6/C7 (charts on file for C1/C2/C4/C8); C1 rinse split around the day-6 metered-water outage; FS-1200-A used from hour 48 per SI-05.
+## What I did this session
+
+**Reopened as delivered and resolved the two sides' differences from the primary records.** The delivered zip (cost **$82,674.64**, sewer 355,271 / haul 200,149 gal, last activity 604.5 h, 57-row register) is the current, internally consistent build; the other side's figures ($235k, 215,257/403,240, 1125 h) describe a stale version not on disk. Every governing value was re-derived from the primary documents: SW-01/SI-04/SI-05 water and fleet rules, SW-03 Rev A+B read as images (500,000-gal cap, $9.40/1,000; pH 6–9, 104 °F, Zn/Cu/Mo 1.0/1.0/0.5 mg/L), SW-02 analysis (615 µS/cm, pH 7.6, hardness 288), CX-01/CX-02 (TM-1…TM-4; charts TR-0414/16/17/18 absent → C3/C5/C6/C7 owe HYDRO at 127.5 psig/120 min), VD-01/02/05/06 (curves, $430/$790/day, strainer 11 ft@600, quote rates and C₀), UFC 3-230-13 (3.28 ft/s, 5-7.3.2.2 e, Tables 5-14/5-15, 6-2.2.3/6-2.2.5, Table 6-3), M-601/602/603, P&IDs Rev C and isometrics (circuit membership, static lifts 26/22/22/48/44/48/72/14 ft).
+
+**Full recomputation (script, every item, every circuit):** rinse displacements 6/8 with C_n ≤ 676.5 µS/cm and minimal n; water/effluent balance closes to the gallon; daily draws within 92,000 cap and SI-04 metered restrictions; crew 27 shifts × $820 with no overlap or >12 h shifts; skid days {FS-600-A 9, FS-600-B 2, FS-1200-A 7} matching the schedule, no double-booking, FS-1200-A never before hour 48; predecessor order incl. cascade C3→C2 after C3's rinse; hydro-before-clean; all milestones (604.5 h « TM-4 1,128 h); dosing arithmetic and whole-package rounding per row; order quantities = plan sums with lead-time feasibility; cost breakdown reconciles to $82,674.64; acceptance matrix complete for all 4 gates × 8 circuits; register carries seeded R4/R6/R7 verbatim and cites no cancelled/superseded authority (the one automated flag is my own checker's false positive on R59, which cites M-PID-103 **Rev C**, the current sheet).
+
+**Defects found and fixed in place:**
+1. `flush_plan.csv` — the `protection` cells for C2–C7 wrongly read "no bypassable components in circuit"; M-602/VD-04 require bypass spools on HX-201A/B, CDU-301/302, CP-311/321/331, CL-401. All 24 pumped rows now name the fitted bypasses (C1/C8 correctly keep "no bypassable components" — their items have no bypass provision).
+2. `MOP.md` — added the per-circuit bypass configuration narrative (§4) and a fifth recorded document defect: VD-04 TB-114 lists the cold-plate body as 6061-T6 aluminium vs M-602's copper for CP-311/321 (immaterial — all cold plates are bypassed).
+3. Stale loose `constraint_register.csv` (48-row) on disk replaced with the 57-row register; whole package resynced and zipped.
+
+**What stays open:** none material. The plan is self-consistent and document-supported; the register's R59 "M-PID-103" mention is the current Rev C and is compliant per the brief's own rule. Judgement calls (0.5 h recirculation, mid-band passivation, 14-day hold, 90% water-ceiling, 170 gpm on C8) remain recorded in MOP §14 as before.

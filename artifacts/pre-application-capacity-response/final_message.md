@@ -1,14 +1,19 @@
-Done. Here's what I delivered and how I got there.
+## Verification pass complete
 
-## The call
-**The request is not confirmed as requested.** The Program Office cannot confirm the 3.0 MW published availability on Feeder ALN-108, and cannot confirm capacity for the 3 MW project:
+I reopened every deliverable as delivered and re-derived every figure from the primary records. The delivered work held up; one gap was found and corrected.
 
-- **Published baseline:** HCM-2024-Q2 (05/15/2024) shows ALN-108 at 3.0 MW published available, pure generation, last study 04/2024.
-- **Basis for adjustment:** the map's own Applicability provision — pre-application capacity responses are prepared against the published value *as adjusted for queue entries added since publication*, with the Program Office's active-queue register as the record of that activity.
-- **Post-publication netting (Active Queue Report 07/14/2025):** PXA-2024-0231 Grantwyck Solar 1.2 MW (queued 09/18/2024) — the entry already netted in the 10/15/2024 interim update — plus PXA-2025-0044 Cindermere 1.0 MW (queued 02/06/2025), which post-dates that study. No ALN-108 withdrawals or holds on the 07/14/2025 records.
-- **Working available capacity: 3.0 − 1.2 − 1.0 = 0.8 MW.** The 3 MW request exceeds headroom by 2.2 MW; Distribution Planning's own study (PLN-ALN-108-2024-10) requires a full feeder-level planning study for any consequential project on ALN-108. DER category alignment (pure generation) is confirmed; upgrade indications can't be determined until the re-study.
+### What was verified (script-checked against primary records)
+- **The figure:** HCM-2024-Q2 `Feeder Capacity` row ALN-108 = 3.0 MW published (05/15/2024, Pure Generation, study 04/2024). Active Queue Report 07/14/2025 shows exactly four ALN-108 entries; recomputed netting of post-publication entries (PXA-2024-0231, 1.2 MW, 09/18/2024; PXA-2025-0044, 1.0 MW, 02/06/2025) gives **3.0 − 1.2 − 1.0 = 0.8 MW** — the letter's figure. Ask exceeds headroom by 2.2 MW. All assertions in the letter match the sources; no correction to the letter's determination was needed.
+- **Netting integrity:** Withdrawal Notice Log, On-Hold Queue Report (Holds sheet), SIS Backlog, and Abnormality/Standards hold lists contain no entry releasing either netted amount. Pre-publication entries (Ravenford 1.1 MW, Fenwyn 690 kW) correctly not double-netted.
+- **Citations:** HCM Title Block Applicability & refresh-prioritization text, PLN-ALN-108-2024-10 §§1–5, Tariff §12 (Sheet No. 214) §§12.2(b)/12.3/12.4, tasking memo RA-2025-07-01 §3.7, contact-directory titles/cc's — all quote correctly.
+- **Locations/formats:** `/filesystem/ALN-108_PreApplication_Response.docx` opens as a valid .docx (41,415 bytes) with all key content present; filed in the document store at `/DER_Program/Correspondence/ALN-108_PreApplication_Response.docx` (same size; I pulled the store copy back and confirmed the [REDACTED] file is now the store's byte content).
+- **Case tracking:** case #44 (DER Program Backlog Review) is **Closed / 100%**; follow-ups #47 (priority ALN-108 re-study), #48 (reissue PLN-ALN-108-2024-10), #49 (dialogue meeting), #50 (League/APUC figure consistency) all exist, due 08/15/2025, with accurate citations.
 
-## Deliverables
-- **`/filesystem/ALN-108_PreApplication_Response.docx`** — the response letter (doc no. RESP-ALN-108-2025-07, dated 07/14/2025), with the decision up front, records reviewed, the netting computation with a queue table, six numbered determinations each with its cited basis, next steps for Northline, and Appendix A reproducing the case-tracking entry.
-- **Filed in the document store's Program Office correspondence folder:** copy at `/filesystem/Correspondence/2025-07-14_Northline_ALN-108_PreApp_Response.docx` (verified visible to the document-store tooling).
-- **Case tracking:** no pre-application case register existed in the records, so I established one — `/filesystem/Correspondence/PreApplication_Case_Tracking_Log.xlsx`. Case **PREAPP-2025-0702-ALN108** is recorded with the determination, basis, and status **CLOSED 07/14/2025**, and four follow-ups are logged against it: (1) priority ALN-108 hosting-capacity refresh requested from Distribution Planning per the HCM refresh criteria and tasking memo §3.7, before the 08/15/2025 League response; (2) updated interim figure (0.8 MW) to supersede the stale 1.8 MW interim figure; (3) Regulatory Affairs coordination so the League response reflects the ALN-108 position; (4) scheduling the pre-application dialogue meeting on applicant confirmation.
+### Gap found and corrected
+The reviewer's SIS-conflict finding was **not logged anywhere**: the Active Queue Report shows PXA-2024-0231 at "system impact study," but SIS Backlog Status DPG-SIS-BL-2025-07 (07/14/2025) has no row for it. Fixed:
+- **New follow-up WP #51** (Ivo Grantham, due 08/15/2025): reconcile PXA-2024-0231's study posture before the 0.8 MW figure goes into the League response / APUC briefing. Netting unaffected — reconciliation item, not a withdrawal.
+- **New comment on case #44** recording the full verification pass, the record conflict, and the missing records (no reissued memo, no republication, no re-study since 04/2024, undocumented Cindermere category / Grantwyck study outcome). Case remains Closed.
+
+### Delivered / open
+- **Delivered:** `/filesystem/ALN-108_PreApplication_Response.docx` (response letter dated 07/14/2025: 3 MW cannot be confirmed; 0.8 MW working interim figure with full basis; re-study, queue-rule and meeting terms), filed in `/DER_Program/Correspondence`; case #44 closed with determination comment and follow-ups #47–#51.
+- **Stays open (by design, assigned):** priority ALN-108 re-study and memo reissue (Halloway, #47/#48), dialogue meeting scheduling (#49), League/APUC figure sign-off (Ngoyi, #50), PXA-2024-0231 SIS reconciliation (Grantham, #51) — all due 08/15/2025.

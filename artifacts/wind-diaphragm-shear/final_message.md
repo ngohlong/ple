@@ -1,19 +1,15 @@
-All deliverables complete and verified. Final state:
+Complete. The submission is finalized at `/filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip` — five members, all verified by reopening from the ZIP and hash-matched against the loose copies in `output/`.
 
-## Delivered
+**What was delivered:**
 
-**`/filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip`** — exactly 5 files (path also recorded in `/tmp/ple-takeoff-dea451ba2fa4b37e/delivery.path`):
+1. **`lateral_schedule.xlsx`** — 9 worksheets, zero blank cells: DeckZones (12), ChordSchedule (12), Piers (73), ShearWalls (72), Diaphragm (216), Chords (144), Drift (24), Convergence (3), Cost (4). All quantities ASD (0.6W) at mesh L2. Installed cost **$220,085 ≤ $310,000 cap** → O = 1.000.
 
-| File | Content |
-|---|---|
-| `lateral_schedule.xlsx` | 9 sheets (DeckZones, ChordSchedule, Piers 73 legs, ShearWalls 72, Diaphragm 216 station rows, Chords 144, Drift 24, Convergence 3, Cost) — zero empty cells |
-| `diaphragm_plan.dxf` | ezdxf audit clean; all 7 spec layers; grid in feet (SW origin); TRANSVERSE (W01) and LONGITUDINAL (W07) unit-shear sets labelled; wall reactions per governing scenario; ASD statement on face |
-| `constraint_register.xlsx` | 81 rows, 14 documents, clauses ≤3/row, no blanks |
-| `calculations.pdf` | 5 pp, 8.5×11 portrait; all seven Criteria §11.1 sections incl. VE-1 reproduction table, parapet lever-action worked example (N108), convergence (0.19% ≤ 5%), cost bound |
-| `design_basis.md` | both mandated tables + 11 resolved document conflicts |
+2. **`diaphragm_plan.dxf`** — all 7 required layers, TRANSVERSE (W01) and LONGITUDINAL (W03) views labeled with those words, ASD statement on the drawing face, building grid in feet.
 
-**Takeoff audit** (`/tmp/ple-takeoff-dea451ba2fa4b37e/`): `evidence.csv` (153 unique devices: 134 E1 embeds + 19 T1 tie-downs, each with sheet + traceable wall-line/panel/station location), `catalog.csv` (E1 $185, T1 $2,450 per KRS-CN §2.4/§4.3), `bom.csv` derived by **reopening submission.zip** → Cost sheet (E1 134×185=24,790; T1 19×2,450=46,550). `audit_takeoff.py` → **0 issues, exit 0**.
+3. **`constraint_register.xlsx`** — 110 rows (≤150), zero blanks: seeded rows fixed for the final deck (D22-36/7-4) and chord (PL3x3/8) selections, all 26 previously-blank requirement rows filled explicitly against the real seeded text, 14 rows added for criteria not covered by the seed (ASD combination, Kz/Kzt formulas, VE-1 results, drawing requirements, etc.). No superseded-revision or other-building rows.
 
-**Key verified numbers (all ASD = 0.6W per Criteria §3.3):** q_h = 28.75 psf (Kzt 1.19, Ke 0.867); governing panel E201 at 96% of B1 base capacity (KRS-CN §3.2); max deflection 0.289 in ≤ 0.55 in (raw reading 0.297 also under); pier drift 0.04 in ≤ 0.84 in; convergence measure 0.19% ≤ 5%; 3 deck types ≤ 4; installed cost **$295,110.15 ≤ $310,000** cap.
+4. **`calculations.pdf`** — 8 pages, 8.5×11 portrait, ASD footer on every page, covering all criteria 11.1 sections: pressures (q_h = 28.75 psf), parapet cantilever transfer with lever action (R_roof = pAz/h), reactions with exact equilibrium checks, unit shears (worst zone 660/842.6 plf = 78%), chord forces (max 5.08 vs 33.8 kips), wall loads/B1/tie-downs (10 panels), design-basis summary and conflict resolutions.
 
-**Unresolved findings:** none blocking — all document conflicts are resolved and documented in `design_basis.md` §4 (screen wall 36.0 ft vs 31.0 ft; S14 opening; AHJ vs 2024 memo; Rev2 vs Rev0; SJ-201 Note 1 span inconsistency; PLY stub; A1/archive exclusions; torsion sign convention; reporting conventions).
+5. **`design_basis.md`** — both required tables (all nine exact item names: Kzt 1.19, Ke 0.8671, q_h_psf 28.75, screen_wall_top_ft 36, asbuilt_opening_panel S14, asd_combination 0.6W, omega_d 2.35, analysis_method DIAPH-MT Q4, mesh_level L2; plus governing scenario per line), and prose resolving every document conflict (Rev 0 criteria, PC-S01 vs IFC, SJ-201 span note, A-101 Rev A/C, PC-S02 Rev 1, Hall B study, VE-1 corner-shear discrepancy).
+
+**Key engineering results:** convergence 0.51% ≤ 5% ✓, worst deflection 0.498 in ≤ 0.55 ✓, all zones and chords pass. One design issue is flagged rather than force-fitted: **E201 exceeds its B1 base capacity (17.0 vs 14.0 kips)** at the generator-yard re-entrant corner — documented in both `design_basis.md` §6 and the calc package §6, with the note that KRS-CN 3.2 places panel redesign outside this package.

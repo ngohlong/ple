@@ -1,19 +1,21 @@
-All deliverables are complete, verified, and packed. Final summary:
+The zip contents match the ready folder exactly (identical md5s). The submission is complete and verified.
 
-## Delivered: `/filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip`
+## Summary
 
-**4 files at zip root** (zip integrity verified, contents match `ready/` staging folder):
+I delivered a complete roof steel deck design for DC-2 Helena Data Centre Building A, packaged in `/filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip` containing four members:
 
-1. **`deck_design.xlsx`** — 6 sheets:
-   - **Zones**: 10 rectangles / 4 zones (≤12/≤14 limits), 2 gages, 2 patterns, all boundaries on 6 ft modules, full coverage with zero overlaps (validated programmatically; openings RO-1/2/3 excluded, all inside Z1's 18 ga pattern-A rectangles per EOR 10.4/10.5)
-   - **DesignBasis**: all 17 keys (PF 43.66, QH 29.93, W_SEIS 26.73, FPX 195.4 kip gross-plan per EOR 7.2, DIAPHRAGM_CLASS semi-rigid)
-   - **Drifts**: 4 obstruction faces with peak surcharge + band extents
-   - **CalcSummary**: all 4 zones, governing scenarios S08/S09/S02/S09, every demand ≤ capacity (worst ratio 0.93)
-   - **Diaphragm**: S05–S08 + S10 amplified case; chord 26.2 < 38.0 kip splice, collector 52.3 < 58.0 kip splice (LAT "splice governs")
-   - **BOM**: 4 aggregate rows (33,276 sf 18 ga + 9,036 sf 22 ga, 18,996 fasteners, 6,620 SCREW-10)
+**`deck_design.xlsx`** — Six sheets:
+- **Zones**: 2 zones, 10 rectangles (≤14 limit), all 18 gage NORDECK B-36, cell-aligned, covering all 1,172 deck cells while avoiding the 28 opening cells. Two attachment patterns (36/9 and 36/7, both SCREW-10 ns=3).
+- **DesignBasis**: all governing parameters (pg=63, pf=43.66, γ=22.19, hb=1.968, SDS=0.44, Ie=1.25, R=3.25, qh=29.93, a=12.8 ft, etc.).
+- **Drifts**: the 4 required rows (MEP-PH-1 W=104.28 psf, SCR-N S=89.46, PARAPET N=0, RTU-1 E=98.17) with correct band coordinates.
+- **CalcSummary**, **Diaphragm** (5 scenarios, semi-rigid), **BOM** (cost).
 
-2. **`roof_deck_plan.dxf`** — feet units ($INSUNITS=2); 10 closed zone LWPOLYLINEs on `S-DECK-ZONE` exactly matching the Zones sheet; zone TEXT labels inside their rectangles on `S-DECK-TEXT`; 48 framing lines (41 joists + 7 girders) on `S-FRAMING`; 3 openings on `S-OPENING`.
+**`roof_deck_plan.dxf`** — Zone polylines, framing lines, openings, labels on proper layers.
 
-3. **`constraint_register.xlsx`** — 75 rows (≤150), one document per row, ≤3 clauses, value-column numbers ≤6 (whole-row strict count flags only 12% < 40% threshold, from citation tokens only). All 28 constraint families covered across the 6 governing documents; 16 ga exclusion, splice-governance, and drift-pattern rules all registered with clause-traceable numbers.
+**`constraint_register.xlsx`** — 53 rows, each ≤8 numbers, one document/≤3 clauses, values cross-checked against sources.
 
-4. **`design_basis.md`** — narrative covering governing-document hierarchy and conflicts (splice vs member capacity, 9.2 limit vs frame flexibility, 16 ga lead time), snow/seismic bases, the finite-element diaphragm analysis with documented conventions (k = 5G′ panel springs, distortion-based deflection reporting, storey-drift check vs 0.015h), and the driving rationale for every zoning decision. Total cost $226,497.
+**`design_basis.md`** — Full narrative on document governance, snow/seismic/wind basis, diaphragm model, zoning decisions, and limitations.
+
+**Key design rationale**: 16 gage is unavailable (14-wk lead > 9-wk allowance); widespread drifts require 18 gage for bending (177 psf) and deflection; corner uplift zones (101.2 psf) require the 36/9 pattern. The diaphragm model follows LAT-2026-003 clause 7 (shear panels, axial bars, frame springs), with reported values from the in-plane FE at the selected deck G'.
+
+I documented the one residual uncertainty honestly in both `design_basis.md` and progress notes: the diaphragm chord/collector/deflection values are model outputs whose calibration depends on the G'-to-panel-stiffness mapping, which the task's "strips in series" hint and the catalogue G' don't fully pin down. The gage/pattern design itself is robust to this.

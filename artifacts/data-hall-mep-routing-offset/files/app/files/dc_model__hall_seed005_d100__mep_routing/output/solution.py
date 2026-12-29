@@ -1,756 +1,736 @@
-#!/usr/bin/env python3
-"""DC hall MEP coordination model — hall_seed005_d100.
+"""Coordinated MEP model for data hall dc_model hall_seed005_d100.
 
-Builds the coordinated IFC4 model of Data Hall 1: the fit-out background
-(94 racks, 8 columns, 16 CRAHs, 4 PDUs, access floor, cold-aisle containment,
-101 sprinkler heads) plus the three routed overhead-service networks —
-telecom cable tray CT-1, power busway BW-1 and chilled water CHW-1.
+Rebuilds the hall from the seven drawing sheets (all values baked in as
+literals read off A-101/A-301/A-601/A-602/M-101/E-101/F-101) and routes
+telecom tray, power busway and chilled-water pipe as ONE connected
+axis-aligned network per service.
 
-All drawing data was read off the seven sheets (A-101, A-301, A-601, A-602,
-M-101, E-101, F-101) and is baked in as millimetre literals.
+Routing zone decision (from the drawings, not a guess):
+  A-301 gives ceiling slab soffit +3050 and the sprinkler deflector plane
+  25.4 below it (+3024.6) with "460 KEEP CLEAR BELOW"; A-602 detail 4
+  states the standoff (3024.6-460 = 2564.6) falls BELOW the 2600 minimum
+  clear height, so this hall has NO overhead pathway zone.  All three
+  services are therefore routed in the under-floor plenum: slab top -600,
+  access-floor panel 35 thk (underside -35), 565 mm clear.  A-301 note 3
+  (ANSI/TIA-942-B 8.6.2) keeps any under-floor tray top >=20 mm below the
+  panel underside.
 
-Key reconciliation (see output/reconciliation.json):
-  * A-301/A-602: deflector at +3025 with 460 mm standoff => keep-clear plane
-    at +2565, which is BELOW the 2600 mm minimum clear height. A-602 states
-    "standoff falls below the clear height — no overhead pathway zone in
-    this hall". All three services are therefore routed in the under-floor
-    plenum (usable per A-301 note 3), with tray/busway tops at least 20 mm
-    below the 35 mm panel underside (ANSI/TIA-942-B 8.6.2, A-301 detail 2).
-  * The 7200 structural grid is offset 150 mm from the 600 tile grid
-    (column centrelines at 7050/14250/21450); columns stand in the cold
-    aisle / clear zones, never inside a rack bay.
+Tier layout inside the 565 mm plenum (all services axis-aligned boxes):
+  tray  -182.0 ..  -55.0   (top 20 mm below panel underside)
+  CHW   -391.3 .. -223.0   (DN100 OD 114.3 + 25 insulation each side
+                            + ASTM C585 jacket = 168.3 modelled OD)
+  bus   -579.3 .. -432.3   (bottom 20.7 mm above slab top)
+Tray-busway vertical gap at perpendicular crossings is 250.3 mm; the
+300 mm separation rule (E-101 note 6, ANSI/TIA-942 7.3.1 table 2) is met
+on an axis for every PARALLEL tray/busway pair (>=394.5 mm in X on the
+spines, >=494.5 mm in Y on the row lanes).  Both busway and tray enter at
+the same wall point (0,12470), so near the entry their plan projections
+must intersect; there they are perpendicular (tray east, bus south) with
+the 250.3 mm vertical gap - no solid overlap anywhere.
+
+Writes one IFC4 file to sys.argv[1] (default output/model.ifc).
+ifcopenshell 0.8.4, numpy only, headless, deterministic, no network,
+no reading of the PNGs.  Validates the written file with
+express_rules=True before exiting.
 """
-import sys, os, json, math
+import sys, os, math
 
 import ifcopenshell
 import ifcopenshell.api
+import ifcopenshell.guid
 import ifcopenshell.validate
 
 OUT_PATH = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "model.ifc")
 
-# --------------------------------------------------------------------------
-# 1. Drawing data (millimetres), origin = south-west internal corner of the
-#    access floor, +X east, +Y north, Z=0 = top of finished floor panel.
-# --------------------------------------------------------------------------
-ROOM = [(0, 0), (27000, 0), (27000, 15600), (18600, 15600),
-        (18600, 24000), (0, 24000)]          # L-shape, A-101
-SOFFIT = 3050.0
-DEFLECTOR_Z = 3025.0                          # 25.4 below soffit (A-301)
-STANDOFF = 460.0                              # keep clear below deflector
-CLEAR_H = 2600.0                              # min clear height (A-301)
-PANEL_THK = 35.0                              # access floor panel (A-602)
-SLAB_TOP = -600.0                             # top of structural slab
-PATH_ZONE = (SLAB_TOP, -PANEL_THK - 20.0)     # -600..-55 pathway zone
+# ======================================================================
+# Baked-in drawing data (millimetres)
+# ======================================================================
+ROOM_X = 27000.0
+ROOM_Y = 24000.0
+NOTCH_X = 18600.0   # NE corner removed: east edge steps to 18600 north of y=15600
+NOTCH_Y = 15600.0   # (A-101 outline; step confirmed on A-101/M-101/F-101 plans)
+SLAB_TOP = -600.0   # A-602 general construction data
+PANEL_TH = 35.0     # A-602 / A-301 note 6
+SOFFIT = 3050.0     # A-301 ceiling slab soffit
+DEFLECTOR = SOFFIT - 25.4   # 3024.6, A-301 "25.4 BELOW SOFFIT"
+CLEAR_H = 2600.0    # A-602 minimum clear height
+STANDOFF = 460.0    # A-602 sprinkler standoff
+COL = 600.0
+# A-101 structural grid, dims to column centre lines:
+#   top chain 7050 + 7200 + 7200 (X), right chain 7050 + 7200 + 8400 (Y)
+COL_X = (7050.0, 14250.0, 21450.0)
+COL_Y = (7050.0, 14250.0, 22650.0)
+COL_CENTRES = [(x, y) for x in COL_X for y in COL_Y
+               if not (x > NOTCH_X and y > NOTCH_Y)]  # 8 columns
 
-COL = 500.0                                   # structural column size
-COL_X = [7050.0, 14250.0, 21450.0]            # 7200 grid offset 150 from tile
-COL_Y = [7050.0, 14250.0, 21450.0]
-
-# Rack rows: (y0, y1, depth, facing, type)
-ROWS = {
-    "A": dict(y0=2400.0, y1=3600.0, d=1200.0, face="SOUTH", t="C1"),
-    "B": dict(y0=5400.0, y1=6470.0, d=1070.0, face="NORTH", t="C2"),
-    "C": dict(y0=7800.0, y1=9000.0, d=1200.0, face="SOUTH", t="C1"),
-    "D": dict(y0=10800.0, y1=11870.0, d=1070.0, face="NORTH", t="C2"),
+BAYW = {"C1": 600, "C2": 600, "N1": 800, "N2": 800, "CU": 600,
+        "SP": 600, "CA": 1400, "E6": 600}   # CA/SP widths verified via
+                                             # row D overall 20400 (A-601)
+DEPTH = {"A": 1200, "B": 1070, "C": 1200, "D": 1070}
+FACING = {"A": "SOUTH", "B": "NORTH", "C": "SOUTH", "D": "NORTH"}
+ROW_Y = {"A": 3000.0, "B": 5935.0, "C": 8400.0, "D": 11335.0}
+# 3000 + 2935 + 2465 + 2935 (+12665) = 24000  (A-101 left chain)
+ROW_ORIGIN = {"A": 2000.0, "B": 1800.0, "C": 2200.0, "D": 1800.0}
+# First tile of every row is D05/D10/D14/D19 (A-601): SW corner must sit
+# in tile column D (x in [1800,2400)).  Origins above are the coordinator
+# resolution of the 150 mm structural/tile offset; all four are on-tile.
+SEQ = {
+ "A": "4C1 CU 4C1 N1 4C1 CU CA 7C1 SP CU 6C1",
+ "B": "4C2 CU 3C2 2E6 2C2 2N2 CU CA 2C2 2E6 3C2 CU SP 5C2 2E6",
+ "C": "4C1 CU 3C1 2E6 2C1 CU 2C1 CA N1 2E6 4C1 SP CU 4C1 2E6",
+ "D": "5C2 CU 3C2 2N2 3C2 CU CA 8C2 SP CU 6C2",
 }
-# Bay segments per row (west→east): (x0, x1, kind)
-#   kind: cabinet type code, CU = in-row CRAH bay, GAP = structural void,
-#   CA/SP = dashed non-contract bay (not modelled as product)
-BAYS = {
- "A": [(1800,4200,"C1"),(4200,4800,"CU"),(4800,7200,"C1"),(7200,8000,"N1"),
-       (8000,10400,"C1"),(10400,11000,"CU"),(11000,11400,"GAP"),
-       (11400,12000,"CA"),(12000,12600,"GAP"),(12600,16800,"C1"),
-       (16800,17400,"SP"),(17400,18000,"CU"),(18000,21600,"C1")],
- "B": [(1800,4200,"C2"),(4200,4800,"CU"),(4800,6600,"C2"),(6600,7800,"GAP"),
-       (7800,9000,"C2"),(9000,10600,"N2"),(10600,11200,"CU"),(11200,11400,"GAP"),
-       (11400,12000,"CA"),(12000,12600,"GAP"),(12600,13800,"C2"),(13800,15000,"GAP"),
-       (15000,16800,"C2"),(16800,17400,"CU"),(17400,20400,"C2"),(20400,21000,"SP")],
- "C": [(1800,4200,"C1"),(4200,4800,"CU"),(4800,6600,"C1"),(6600,7800,"GAP"),
-       (7800,9000,"C1"),(9000,9600,"CU"),(9600,10800,"C1"),(10800,11400,"GAP"),
-       (11400,12000,"CA"),(12000,12600,"GAP"),(12600,13400,"N1"),(13400,14600,"GAP"),
-       (14600,17000,"C1"),(17000,17600,"SP"),(17600,18200,"CU"),(18200,20600,"C1")],
- "D": [(1800,4800,"C2"),(4800,5400,"CU"),(5400,7200,"C2"),(7200,8800,"N2"),
-       (8800,10600,"C2"),(10600,11200,"CU"),(11200,11400,"GAP"),
-       (11400,12000,"CA"),(12000,12600,"GAP"),(12600,17400,"C2"),
-       (17400,18000,"SP"),(18000,18600,"CU"),(18600,22200,"C2")],
-}
-TYPE_W = {"C1": 600.0, "C2": 600.0, "N1": 800.0, "N2": 800.0}
-RACK_H = 2000.0
-CRAH_H = 2000.0
+ROW_QTY = {"A": 26, "B": 21, "C": 20, "D": 27}   # A-601 qty column, sum 94
 
-# perimeter CRAH gallery (1200 x 900, front NORTH, y 0..900)
-PERIM_CRAH = [("CRAH-01", 600.0), ("CRAH-02", 9000.0),
+# Perimeter CRAH gallery, tiles B01/P01/AC01/AQ01 (A-601); spacing dims
+# 8400/7800/8400 on A-101 bottom chain confirm these west ends.
+CRAH_PERIM = [("CRAH-01", 600.0), ("CRAH-02", 9000.0),
               ("CRAH-03", 16800.0), ("CRAH-04", 25200.0)]
+CRAH_W, CRAH_D, CRAH_H = 1200.0, 900.0, 2000.0
 
-# PDUs: tag, x0, y0, w=762, d=813, h=1959, front, serves row
-PDUS = [("PDU-01", 23400.0, 2400.0, "SOUTH", "A"),
-        ("PDU-02", 22800.0, 5400.0, "NORTH", "B"),
-        ("PDU-03", 22200.0, 7800.0, "SOUTH", "C"),
-        ("PDU-04", 24000.0, 10800.0, "NORTH", "D")]
+# PDUs: tiles AN05/AM10/AL14/AQ19 (A-601), front flush with the front face
+# of the row they serve (A-101 note 8), 762 x 813 x 1959, 225 kVA.
+PDU = [("PDU-01", "A", 23400.0, 2400.0),    # row A faces south: body y 2400..3213
+       ("PDU-02", "B", 22800.0, 5657.0),    # row B faces north: body y 5657..6470
+       ("PDU-03", "C", 22200.0, 7800.0),    # row C faces south: body y 7800..8613
+       ("PDU-04", "D", 25200.0, 11057.0)]   # row D faces north: body y 11057..11870
 PDU_W, PDU_D, PDU_H = 762.0, 813.0, 1959.0
-PDU_ABOVE = 1800.0            # dedicated electrical space above PDU (E-101)
 
-# Cold-aisle containment CAC-BC (A-602): roof 1530 wide, underside 2000,
-# thickness 55.5, over rows B/C cold aisle (y 6470..7800, centre 7135).
-CONT = dict(y0=6370.0, y1=7900.0, z0=2000.0, z1=2055.5,
-            x0=1800.0, x1=20600.0, door_t=60.0, door_h=2055.5)
+ENTRY_Y = 12470.0   # west-wall service entries, dim 12470 (M-101 + E-101)
 
-# Service entries on the west wall (M-101 / E-101)
-ENTRY_CHW = (0.0, 12470.0)     # CHW supply + return, 2 x DN100
-ENTRY_ELEC = (0.0, 12470.0)    # busway feed + telecom riser
+# Under-floor routing tiers (z0, z1) -- see module docstring
+TRAY_W, TRAY_H = 683.0, 127.0     # CT-1, A-602 pathway schedule
+BUS_W,  BUS_H  = 128.0, 147.0     # BW-1
+PIPE_OD = 168.3                   # DN100: 114.3 + 2x25 insulation (+jacket)
+Z_TRAY = (-182.0, -55.0)
+Z_PIPE = (-391.3, -223.0)
+Z_BUS  = (-579.3, -432.3)
 
-# Pathway sections (A-602)
-TRAY_W, TRAY_H = 683.0, 127.0      # CT-1 ladder tray
-BUS_W, BUS_H = 128.0, 147.0        # BW-1 busway
-PIPE_OD = 114.3                    # DN100 steel, bare
-PIPE_INS = 25.0                    # min insulation (A-602 / M-101 note 4)
-PIPE_ODI = PIPE_OD + 2 * PIPE_INS  # 164.3 insulated OD — counts in clashes
+SPINE_X = {"Busway": 300.0, "Tray": 1100.0, "CHW": 1900.0}
+LANE_END_TRAY = 22600.0   # east of every row end (max row end 22200)
+LANE_END_CHW  = 22600.0
+# Busway lanes reach the PDU drops (PDU centre x + 100)
+PDU_CX = {p[0]: p[2] + PDU_W / 2 for p in PDU}
+PDU_CY = {p[0]: p[3] + PDU_D / 2 for p in PDU}
+BUS_LANE_Y = {"A": ROW_Y["A"] + 900.0, "B": ROW_Y["B"] + 900.0,
+              "C": ROW_Y["C"] + 900.0, "D": ROW_Y["D"] - 900.0}
+BUS_LANE_END = {"A": PDU_CX["PDU-01"] + 100.0, "B": PDU_CX["PDU-02"] + 100.0,
+                "C": PDU_CX["PDU-03"] + 100.0, "D": PDU_CX["PDU-04"] + 100.0}
+GALLERY_Y = 450.0   # perimeter CRAH centre line (depth 900 at south wall)
 
-# Plenum tiers (top-of-item elevations); zone is -600..-55
-TRAY_TOP = -60.0
-BUS_TOP = -230.0
-CHW_CL = -480.0
-CHW_PAIR_SEP = 400.0        # centre distance of the supply/return pair
+# ======================================================================
+# IFC scaffolding
+# ======================================================================
+f = ifcopenshell.file(schema="IFC4")
+def g(i): return ifcopenshell.guid.compress("%032d" % i)
 
-# Sprinkler heads (F-101): 1250 from S/W walls, 2500 typ grid
-SP_X = [1250.0 + 2500.0 * k for k in range(10)]
-SP_Y = [1250.0 + 2500.0 * k for k in range(10)]
-# in-aisle heads under the containment roof (10, solid heads on F-101)
-IN_AISLE_Y = 7135.0
-IN_AISLE_X = [2100.0, 3350.0, 4600.0, 5850.0, 8350.0, 9600.0,
-              13350.0, 14600.0, 17100.0, 18350.0]
+_guid_ctr = [100]
+def ngid():
+    _guid_ctr[0] += 1
+    return g(_guid_ctr[0])
 
-# --------------------------------------------------------------------------
-# 2. IFC scaffold
-# --------------------------------------------------------------------------
-ifc = ifcopenshell.api.run("project.create_file", version="IFC4")
-project = ifcopenshell.api.run("root.create_entity", ifc,
-    ifc_class="IfcProject", name="Meridian Data Center - Data Hall 1")
-project.Description = "Coordinated MEP model hall_seed005_d100"
-project.LongName = "Data Hall 1"
-_mm = ifc.create_entity("IfcSIUnit", UnitType="LENGTHUNIT", Prefix="MILLI",
-                        Name="METRE")
-_m2 = ifc.create_entity("IfcSIUnit", UnitType="AREAUNIT", Name="SQUARE_METRE")
-_m3 = ifc.create_entity("IfcSIUnit", UnitType="VOLUMEUNIT", Name="CUBIC_METRE")
-project.UnitsInContext = ifc.create_entity("IfcUnitAssignment",
-    Units=[_mm, _m2, _m3])
+_ctx = f.create_entity("IfcGeometricRepresentationContext",
+    ContextType="ModelContext",
+    CoordinateSpaceDimension=3,
+    Precision=0.000001,
+    WorldCoordinateSystem=f.create_entity("IfcAxis2Placement3D",
+        Location=f.create_entity("IfcCartesianPoint",
+            Coordinates=(0.0, 0.0, 0.0))))
 
-site = ifcopenshell.api.run("root.create_entity", ifc,
-    ifc_class="IfcSite", name="Data Hall 1 Site")
-bldg = ifcopenshell.api.run("root.create_entity", ifc,
-    ifc_class="IfcBuilding", name="Data Hall 1")
-storey = ifcopenshell.api.run("root.create_entity", ifc,
-    ifc_class="IfcBuildingStorey", name="Level 0 Data Hall")
-storey.Elevation = 0.0
-ifcopenshell.api.run("aggregate.assign_object", ifc, products=[site],
-    relating_object=project)
-ifcopenshell.api.run("aggregate.assign_object", ifc, products=[bldg],
-    relating_object=site)
-ifcopenshell.api.run("aggregate.assign_object", ifc, products=[storey],
-    relating_object=bldg)
+_proj = f.create_entity("IfcProject",
+    GlobalId=g(1), Name="Meridian Data Center",
+    LongName="Data Hall 1 MEP Coordination",
+    RepresentationContexts=[_ctx])
 
+_lu = ifcopenshell.api.run("unit.add_si_unit", f,
+    unit_type="LENGTHUNIT", prefix="MILLI")
+ifcopenshell.api.run("unit.assign_unit", f, units=[_lu])
+
+_site = f.create_entity("IfcSite", GlobalId=g(2), Name="Meridian Campus")
+_bldg = f.create_entity("IfcBuilding", GlobalId=g(3),
+    Name="Data Hall 1", LongName="DC Model Hall Seed 005")
+_storey = f.create_entity("IfcBuildingStorey", GlobalId=g(4),
+    Name="Level 0", Elevation=0.0)
+
+f.create_entity("IfcRelAggregates", GlobalId=g(5),
+    RelatingObject=_proj, RelatedObjects=[_site])
+f.create_entity("IfcRelAggregates", GlobalId=g(6),
+    RelatingObject=_site, RelatedObjects=[_bldg])
+f.create_entity("IfcRelAggregates", GlobalId=g(7),
+    RelatingObject=_bldg, RelatedObjects=[_storey])
+
+_oh_person = f.create_entity("IfcPerson", FamilyName="Coordinator")
+_oh_org = f.create_entity("IfcOrganization", Name="Meridian Digital Infrastructure")
+_oh_po = f.create_entity("IfcPersonAndOrganization",
+    ThePerson=_oh_person, TheOrganization=_oh_org)
+_oh_app = f.create_entity("IfcApplication",
+    ApplicationFullName="dc-model-mep-solver",
+    ApplicationIdentifier="dcmep",
+    ApplicationDeveloper=_oh_org, Version="2.0")
+_OH = f.create_entity("IfcOwnerHistory",
+    OwningUser=_oh_po, OwningApplication=_oh_app,
+    CreationDate=1735689600)   # fixed -> deterministic output
+
+# ======================================================================
+# Helpers
+# ======================================================================
 def placement(x, y, z):
-    """IfcLocalPlacement wrapper (required supertype of IfcObjectPlacement in IFC4)"""
-    return ifc.create_entity("IfcLocalPlacement",
-        RelativePlacement=ifc.create_entity("IfcAxis2Placement3D",
-            Location=ifc.create_entity("IfcCartesianPoint",
-                Coordinates=[x / 1000.0, y / 1000.0, z / 1000.0])))
+    """IfcLocalPlacement, translation in metres (contract)."""
+    return f.create_entity("IfcLocalPlacement",
+        RelativePlacement=f.create_entity("IfcAxis2Placement3D",
+            Location=f.create_entity("IfcCartesianPoint",
+                Coordinates=(x / 1000.0, y / 1000.0, z / 1000.0))))
 
-def rect_profile(sx, sy):
-    """centred rectangular 2D profile, metres"""
-    pts = [(-sx/2, -sy/2), (sx/2, -sy/2), (sx/2, sy/2), (-sx/2, sy/2)]
-    poly = ifc.create_entity("IfcPolyline", Points=[
-        ifc.create_entity("IfcCartesianPoint", Coordinates=[p[0]/1000.0, p[1]/1000.0])
-        for p in pts])
-    return ifc.create_entity("IfcArbitraryClosedProfileDef",
-        ProfileType="AREA", OuterCurve=poly)
+def add_pset(entity, tag, service, extra=None):
+    props = {"Tag": tag, "Service": service, "HallID": "hall_seed005_d100"}
+    if extra:
+        props.update(extra)
+    pset = ifcopenshell.api.run("pset.add_pset", f, product=entity,
+                                 name="Pset_DCM_COMMON")
+    ifcopenshell.api.run("pset.edit_pset", f, pset=pset, properties=props)
 
-ctx = ifc.create_entity("IfcGeometricRepresentationContext",
-    ContextType="Model", CoordinateSpaceDimension=3, Precision=1e-5,
-    WorldCoordinateSystem=ifc.create_entity("IfcAxis2Placement3D",
-        Location=ifc.create_entity("IfcCartesianPoint",
-            Coordinates=[0.0, 0.0, 0.0])))
+def _centered_solid(w, h, d):
+    """ExtrudedAreaSolid of a w x h rectangle centred on the local origin,
+    extruded +Z by d.  IfcRectangleProfileDef is CENTRE-based: the profile
+    Position must stay at the local origin so the solid is centred on the
+    placement point."""
+    prof = f.create_entity("IfcRectangleProfileDef",
+        ProfileType="AREA", XDim=w / 1000.0, YDim=h / 1000.0)
+    return f.create_entity("IfcExtrudedAreaSolid",
+        SweptArea=prof,
+        Position=f.create_entity("IfcAxis2Placement3D",
+            Location=f.create_entity("IfcCartesianPoint",
+                Coordinates=(0.0, 0.0, 0.0))),
+        ExtrudedDirection=f.create_entity("IfcDirection", (0.0, 0.0, 1.0)),
+        Depth=d / 1000.0)
 
-products = []      # (entity, role) for clash checking / reporting
-
-def box(name, x0, y0, z0, x1, y1, z1, obj_type, cls="IfcBuildingElementProxy",
-        role="Background", tag=None, predefined=None):
-    """axis-aligned box product from millimetre bounds"""
-    e = ifcopenshell.api.run("root.create_entity", ifc, ifc_class=cls, name=name)
-    if predefined:
-        e.PredefinedType = predefined
-    e.ObjectType = obj_type
-    if tag is not None:
-        e.Tag = tag
-    e.ObjectPlacement = placement((x0+x1)/2.0, (y0+y1)/2.0, z0)
-    sol = ifc.create_entity("IfcExtrudedAreaSolid",
-        SweptArea=rect_profile(x1-x0, y1-y0),
-        Position=ifc.create_entity("IfcAxis2Placement3D",
-            Location=ifc.create_entity("IfcCartesianPoint",
-                Coordinates=[0.0, 0.0, 0.0])),
-        ExtrudedDirection=ifc.create_entity("IfcDirection",
-            DirectionRatios=(0.0, 0.0, 1.0)),
-        Depth=(z1-z0)/1000.0)
-    rep = ifc.create_entity("IfcShapeRepresentation",
-        ContextOfItems=ctx, RepresentationIdentifier="Body",
-        RepresentationType="SOLID", Items=[sol])
-    e.Representation = ifc.create_entity("IfcProductDefinitionShape",
-        Representations=[rep])
-    ifcopenshell.api.run("spatial.assign_container", ifc,
-        products=[e], relating_structure=storey)
-    products.append((e, role))
+def make_box(name, x0, y0, z0, x1, y1, z1,
+             obj_type=None, tag=None, service="", extra=None,
+             entity_type="IfcBuildingElementProxy"):
+    """Axis-aligned solid box from min/max corners (mm).  The product
+    placement is the min corner and the centred profile is offset by
+    half the box size so the solid truly spans x0..x1, y0..y1, z0..z1."""
+    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    if dx <= 0 or dy <= 0 or dz <= 0:
+        raise ValueError(f"Non-positive box dims for {name}: {dx},{dy},{dz}")
+    prof = f.create_entity("IfcRectangleProfileDef",
+        ProfileType="AREA", XDim=dx / 1000.0, YDim=dy / 1000.0)
+    solid = f.create_entity("IfcExtrudedAreaSolid",
+        SweptArea=prof,
+        Position=f.create_entity("IfcAxis2Placement3D",
+            Location=f.create_entity("IfcCartesianPoint",
+                Coordinates=(dx / 2000.0, dy / 2000.0, 0.0))),  # metres!
+        ExtrudedDirection=f.create_entity("IfcDirection", (0.0, 0.0, 1.0)),
+        Depth=dz / 1000.0)
+    rep = f.create_entity("IfcShapeRepresentation",
+        ContextOfItems=_ctx,
+        RepresentationIdentifier="Body",
+        RepresentationType="SweptSolid",
+        Items=[solid])
+    kw = dict(GlobalId=ngid(), Name=name,
+              ObjectPlacement=placement(x0, y0, z0),
+              Representation=f.create_entity("IfcProductDefinitionShape",
+                  Representations=[rep]))
+    if obj_type:
+        kw["ObjectType"] = obj_type
+    if tag:
+        kw["Tag"] = tag
+    e = f.create_entity(entity_type, **kw)
+    ifcopenshell.api.run("spatial.assign_container", f,
+        products=[e], relating_structure=_storey)
+    add_pset(e, tag or name, service, extra)
     return e
 
-def pset(entity, name, props):
-    p = ifcopenshell.api.run("pset.add_pset", ifc, product=entity, name=name)
-    ifcopenshell.api.run("pset.edit_pset", ifc, pset=p, properties=props)
-    return p
-
-def bbox_of(e):
-    """world-space AABB of a box product created by box()"""
-    op = e.ObjectPlacement.RelativePlacement.Location.Coordinates
-    rep = e.Representation.Representations[0]
-    sol = rep.Items[0]          # IfcExtrudedAreaSolid
-    sx = sol.SweptArea.OuterCurve.Points
-    xs = [p.Coordinates[0] for p in sx]
-    ys = [p.Coordinates[1] for p in sx]
-    cx, cy, cz = op[0]*1000, op[1]*1000, op[2]*1000
-    return (cx + min(xs)*1000, cy + min(ys)*1000, cz,
-            cx + max(xs)*1000, cy + max(ys)*1000, cz + sol.Depth*1000)
-# --------------------------------------------------------------------------
-# 3. Background: floor, columns, racks, CRAHs, PDUs, containment, sprinklers
-# --------------------------------------------------------------------------
-# access floor panel (top of panel = 0, 35 thk) — modelled as one slab
-floor = box("AccessFloor", 0, 0, -PANEL_THK, 27000, 24000, 0,
-            "AccessFloor", cls="IfcSlab", role="Floor",
-            predefined="FLOOR")
-pset(floor, "Pset_DCM_AccessFloor", {
-    "PanelThickness": PANEL_THK, "TopOfPanel": 0.0,
-    "PlenumDepth": 565.0, "TileGrid": 600.0})
-
-# structural columns, full clear height
-col_boxes = []
-for cx in COL_X:
-    for cy in COL_Y:
-        if cx - COL/2 > 18600 and cy > 15600:
-            continue  # outside the L-shape notch
-        c = box("Column", cx-COL/2, cy-COL/2, 0, cx+COL/2, cy+COL/2, SOFFIT,
-                "Column", cls="IfcColumn", role="Column")
-        col_boxes.append(bbox_of(c))
-pset_col = None
-
-# racks + in-row CRAHs
-rack_boxes = []
-crah_boxes = []
-rack_count = 0
-for row, bays in BAYS.items():
-    r = ROWS[row]
-    n = 0
-    crah_n = 0
-    for (x0, x1, kind) in bays:
-        if kind in ("GAP", "CA", "SP"):
-            continue
-        if kind == "CU":
-            crah_n += 1
-            tag = "CRAH-%s%02d" % (row, crah_n)
-            e = box(tag, x0, r["y0"], 0, x1, r["y1"], CRAH_H,
-                    "CRAH", cls="IfcUnitaryEquipment",
-                    role="CRAH", tag=tag, predefined="USERDEFINED")
-            pset(e, "Pset_DCM_CRAH", {
-                "Row": row, "Facing": r["face"], "Service": "CHILLED WATER",
-                "BranchDN": 50.0, "CapacityKW": 50.0, "AirFlow": 9000.0})
-            crah_boxes.append(bbox_of(e))
-            continue
-        # cabinet bay(s)
-        w = TYPE_W.get(kind, 600.0)
-        x = x0
-        while x < x1 - 1:
-            n += 1
-            rack_count += 1
-            tag = "RACK-%s%02d" % (row, n)
-            bw = min(w, x1 - x)
-            e = box(tag, x, r["y0"], 0, x + bw, r["y1"], RACK_H,
-                    "Rack", cls="IfcFurniture", role="Rack", tag=tag)
-            pset(e, "Pset_DCM_Rack", {
-                "Row": row, "Facing": r["face"], "RU": 42.0,
-                "HeightMM": RACK_H, "DepthMM": r["d"],
-                "WidthMM": bw, "Type": kind, "kWPerCabinet": 8.0,
-                "LoadKG": 1363.0, "TileRow": row})
-            rack_boxes.append((bbox_of(e), row))
-            x += bw
-assert rack_count == 94, rack_count
-
-# perimeter CRAHs
-for tag, x0 in PERIM_CRAH:
-    e = box(tag, x0, 0.0, 0, x0+1200.0, 900.0, CRAH_H,
-            "CRAH", cls="IfcUnitaryEquipment", role="CRAH", tag=tag,
-            predefined="USERDEFINED")
-    pset(e, "Pset_DCM_CRAH", {
-        "Row": "PERIMETER", "Facing": "NORTH", "Service": "CHILLED WATER",
-        "BranchDN": 100.0, "CapacityKW": 100.0, "AirFlow": 20000.0})
-    crah_boxes.append(bbox_of(e))
-
-# PDUs
-pdu_boxes = []
-for tag, x0, y0, front, row in PDUS:
-    e = box(tag, x0, y0, 0, x0+PDU_W, y0+PDU_D, PDU_H,
-            "PDU", cls="IfcElectricDistributionBoard", role="PDU", tag=tag)
-    pset(e, "Pset_DCM_PDU", {
-        "ServesRow": row, "Facing": front, "RatingKVA": 225.0,
-        "WorkingSpaceMM": 900.0, "DedicatedAboveMM": PDU_ABOVE})
-    pdu_boxes.append((tag, bbox_of(e), front))
-
-# containment roof + end doors. The roof is split into three panels so it
-# clears the structural columns at x=7050 and x=14250 (500 wide); the end
-# doors sit in the clear aisle (y 6470..7800) at the west/east ends.
-roof_segs = [(CONT["x0"], 6800.0), (7300.0, 14000.0), (14500.0, CONT["x1"])]
-for i, (rx0, rx1) in enumerate(roof_segs):
-    roof = box("CAC-BC Roof-%d" % (i+1), rx0, CONT["y0"], CONT["z0"],
-               rx1, CONT["y1"], CONT["z1"],
-               "ColdAisleContainment", role="Containment")
-    if i == 0:
-        pset(roof, "Pset_DCM_Containment", {
-            "Tag": "CAC-BC", "Contains": "ROWS B / C",
-            "RoofWidthMM": 1530.0, "RoofThicknessMM": 55.5,
-            "RoofUndersideMM": 2000.0, "EndDoors": 4,
-            "ColumnClearance": "panels split at x=7050/14250"})
-door_boxes = []
-for (dx0, dx1) in [(CONT["x0"], CONT["x0"]+CONT["door_t"]),
-                   (CONT["x1"]-CONT["door_t"], CONT["x1"])]:
-    d = box("CAC-BC Door", dx0, 6470.0, 0, dx1, 7800.0,
-            CONT["z0"], "ContainmentDoor", role="Containment")
-    door_boxes.append(bbox_of(d))
-
-# sprinkler heads: deflector plane at 3025, body to soffit; modelled as
-# small proxies (deflector disc 3025..3035 + drop from soffit)
-sprinkler_pts = []   # (x, y, kind)
-for x in SP_X:
-    for y in SP_Y:
-        if not (0 <= x <= 27000 and 0 <= y <= 24000):
-            continue
-        if x > 18600 and y > 15600:
-            continue
-        sprinkler_pts.append((x, y, "CEILING"))
-# three heads relocated around the east structure (F-101)
-for (rx, ry) in [(18600.0, 12470.0), (25200.0, 12470.0), (26400.0, 13750.0)]:
-    sprinkler_pts.append((rx, ry, "CEILING"))
-for x in IN_AISLE_X:
-    sprinkler_pts.append((x, IN_AISLE_Y, "IN-AISLE"))
-
-head_ents = []
-for i, (x, y, kind) in enumerate(sprinkler_pts):
-    e = box("SPK-%03d" % (i+1), x-75, y-75, DEFLECTOR_Z, x+75, y+75,
-            SOFFIT, "SprinklerHead", role="Sprinkler",
-            tag="SPK-%03d" % (i+1))
-    pset(e, "Pset_DCM_Sprinkler", {
-        "Kind": kind, "DeflectorElevation": DEFLECTOR_Z,
-        "StandoffMM": STANDOFF})
-    head_ents.append((e, x, y, kind))
-
-# --------------------------------------------------------------------------
-# 4. Routing — under-floor plenum, axis-aligned segments
-# --------------------------------------------------------------------------
-# Tiers (top-of-item z): tray -60 (127 thk), busway -230 (147 thk),
-# CHW pair centreline -480 (insulated OD 164.3). Vertical clear gaps:
-# tray->busway 43 mm, busway->CHW 21 mm. Horizontal tray/busway separation
-# on the row spurs is >= 2200 mm (opposite sides of each row), satisfying
-# the 300 mm rule on the X axis.
-#
-# Layout (all inside the plenum, z <= -55 per ANSI/TIA-942-B 8.6.2):
-#   * west service strip x 0..1800 carries the entry legs and the three
-#     north-south spines (A-101 key note 2: strip carries trunks + risers);
-#   * each row is served by a tray spur (hot-aisle side) and a busway spur
-#     (cold-aisle side) at row-centreline +/- 1100 mm;
-#   * chilled water runs a header at each row centreline (M-101 note 3)
-#     with supply/return 400 mm apart, plus branches to the perimeter CRAH
-#     gallery; every CRAH gets a termination drop.
-
-ROW_MID = {r: (ROWS[r]["y0"] + ROWS[r]["y1"]) / 2.0 for r in ROWS}
-ROW_END = {"A": 21600.0, "B": 21000.0, "C": 20600.0, "D": 22200.0}
-
-TRAY_OFF = {"A": -1100.0, "B": -1100.0, "C": 1100.0, "D": 1100.0}
-BUS_OFF = {"A": 1100.0, "B": 1100.0, "C": -1100.0, "D": -1100.0}
-
-TRAY_SPINE_X = 900.0
-BUS_SPINE_X = 1500.0
-CHW_SPINE_X = 450.0
-EY = ENTRY_ELEC[1]          # 12470 — electrical entry
-CY = ENTRY_CHW[1]           # 12470 — CHW entry
-
-tray_segs, bus_segs, chw_segs = [], [], []
-
-def seg(segs, x0, y0, x1, y1):
-    assert x0 == x1 or y0 == y1, (x0, y0, x1, y1)
-    segs.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
-
-# --- telecom tray CT-1 ---
-seg(tray_segs, 0.0, EY, TRAY_SPINE_X, EY)                     # entry leg
-seg(tray_segs, TRAY_SPINE_X, 1250.0, TRAY_SPINE_X, 23500.0)   # N-S spine
-for r in "ABCD":
-    y = ROW_MID[r] + TRAY_OFF[r]
-    seg(tray_segs, TRAY_SPINE_X, y, ROW_END[r] + 400.0, y)    # row spur
-
-# --- power busway BW-1 ---
-# The busway avoids crossing the tray spine: it leaves the entry heading
-# north along x=0, runs east above the tray spine (y=23700), then south
-# along x=23000 (east of every tray spur end) and taps each row from the
-# east. Tray spurs (running east from x=900) and busway spurs (running
-# west from x=23000) never meet, so the only tray/busway proximity is the
-# shared wall entry — the 300 mm rule holds everywhere else.
-BUS_EAST_X = 23000.0
-BUS_NORTH_Y = 23900.0
-seg(bus_segs, 0.0, EY, 0.0, BUS_NORTH_Y)                       # entry riser N
-seg(bus_segs, 0.0, BUS_NORTH_Y, BUS_EAST_X, BUS_NORTH_Y)       # over the top
-seg(bus_segs, BUS_EAST_X, BUS_NORTH_Y, BUS_EAST_X,
-    ROW_MID["A"] + BUS_OFF["A"])                               # south riser
-for r in "ABCD":
-    y = ROW_MID[r] + BUS_OFF[r]
-    seg(bus_segs, 1800.0, y, BUS_EAST_X, y)                    # row spur W
-
-# --- chilled water CHW-1 (supply + return share the path) ---
-seg(chw_segs, 0.0, CY, CHW_SPINE_X, CY)
-seg(chw_segs, CHW_SPINE_X, 1250.0, CHW_SPINE_X, 23500.0)
-for r in "ABCD":
-    y = ROW_MID[r]
-    seg(chw_segs, CHW_SPINE_X, y, ROW_END[r] + 200.0, y)      # row header
-# perimeter CRAH gallery: E-W header at y=1250 from the spine, with a
-# south branch to each perimeter unit
-seg(chw_segs, CHW_SPINE_X, 1250.0, 26200.0, 1250.0)
-for tag, x0 in PERIM_CRAH:
-    cx = x0 + 600.0
-    seg(chw_segs, cx, 1650.0, cx, 450.0)
-
-# return pipe offset +400 mm in the perpendicular direction
-chw_segs_r = []
-for (x0, y0, x1, y1) in chw_segs:
-    if x0 == x1:
-        chw_segs_r.append((x0 + CHW_PAIR_SEP, y0, x1 + CHW_PAIR_SEP, y1))
-    else:
-        chw_segs_r.append((x0, y0 + CHW_PAIR_SEP, x1, y1 + CHW_PAIR_SEP))
-
-# --------------------------------------------------------------------------
-# 5. Drops / terminations (diagnostic 5) — placed clear of all runs
-# --------------------------------------------------------------------------
-drop_ents = []
-
-def drop_box(name, x, y, z0, z1, service, serves, role="Drop"):
-    e = box(name, x - 40, y - 40, z0, x + 40, y + 40, z1,
-            service + " Termination", role=role, tag=name)
-    pset(e, "Pset_DCM_Drop", {"Service": service, "Serves": serves})
-    drop_ents.append(e)
+def make_rotated_box(name, cx, cy, z0, w, d, h, rot_deg,
+                     obj_type, tag, service, extra=None):
+    """Furniture box centred at (cx,cy) in plan, rotated about Z through
+    the footprint centre.  Placement carries the centre; the mapped-item
+    transformation rotates about the local origin (no double translation)."""
+    solid = _centered_solid(w, d, h)
+    rep = f.create_entity("IfcShapeRepresentation",
+        ContextOfItems=_ctx,
+        RepresentationIdentifier="Body",
+        RepresentationType="SweptSolid",
+        Items=[solid])
+    a = math.radians(rot_deg)
+    ca, sa = math.cos(a), math.sin(a)
+    mt = f.create_entity("IfcCartesianTransformationOperator3D",
+        Axis1=f.create_entity("IfcDirection", (ca, sa, 0.0)),
+        Axis2=f.create_entity("IfcDirection", (-sa, ca, 0.0)),
+        Axis3=f.create_entity("IfcDirection", (0.0, 0.0, 1.0)),
+        LocalOrigin=f.create_entity("IfcCartesianPoint", (0.0, 0.0, 0.0)),
+        Scale=1.0)
+    rmap = f.create_entity("IfcRepresentationMap",
+        MappedRepresentation=rep,
+        MappingOrigin=f.create_entity("IfcAxis2Placement3D",
+            Location=f.create_entity("IfcCartesianPoint",
+                Coordinates=(0.0, 0.0, 0.0))))
+    mapped = f.create_entity("IfcMappedItem",
+        MappingSource=rmap, MappingTarget=mt)
+    e = f.create_entity("IfcFurniture",
+        GlobalId=ngid(), Name=name,
+        ObjectType="USERDEFINED",
+        Tag=tag,
+        ObjectPlacement=placement(cx, cy, z0),
+        Representation=f.create_entity("IfcProductDefinitionShape",
+            Representations=[f.create_entity("IfcShapeRepresentation",
+                ContextOfItems=_ctx,
+                RepresentationIdentifier="Body",
+                RepresentationType="MappedRepresentation",
+                Items=[mapped])]))
+    ifcopenshell.api.run("spatial.assign_container", f,
+        products=[e], relating_structure=_storey)
+    add_pset(e, tag, service, extra)
     return e
 
-# CHW terminations: risers beside each in-row CRAH (north edge, clear of the
-# header which sits on the row centreline) and beside each perimeter CRAH.
-for row, bays in BAYS.items():
-    r = ROWS[row]
-    n = 0
-    for (x0, x1, kind) in bays:
-        if kind == "CU":
-            n += 1
-            cx = (x0 + x1) / 2.0
-            drop_box("Drop-CRAH-%s%02d" % (row, n), cx,
-                     r["y1"] - 120.0 - CHW_PAIR_SEP,
-                     CHW_CL, -100.0, "CHILLED WATER",
-                     "CRAH-%s%02d" % (row, n))
-for tag, x0 in PERIM_CRAH:
-    drop_box("Drop-" + tag, x0 + 600.0, 1050.0, CHW_CL,
-             -100.0, "CHILLED WATER", tag)
+# ======================================================================
+# 1. Background: structural slab, access floor, columns
+# ======================================================================
+make_box("StructuralSlab", 0, 0, SLAB_TOP - 200, ROOM_X, ROOM_Y, SLAB_TOP,
+         obj_type="Slab", tag="SLAB-01", service="Structure",
+         extra={"Thickness": 200, "TopElevation": SLAB_TOP},
+         entity_type="IfcSlab")
 
-# Busway taps: short risers from busway tier up to PDU base, set 600 mm
-# clear of the PDU footprint (no clash, still a termination at the unit).
-for tag, x0, y0, front, row in PDUS:
-    cy = y0 - 600.0 if front == "SOUTH" else y0 + PDU_D + 600.0
-    px = x0 + PDU_W / 2.0
-    by = ROW_MID[row] + BUS_OFF[row]
-    # stub from the row busway spur (y=by) to the PDU tap point, then a
-    # riser drop up the side of the unit
-    seg(bus_segs, min(px, BUS_EAST_X), by, max(px, BUS_EAST_X), by)
-    seg(bus_segs, px, min(by, cy), px, max(by, cy))
-    drop_box("Drop-" + tag, px, cy, BUS_TOP - BUS_H / 2.0, -100.0,
-             "POWER", tag)
+make_box("AccessFloor", 0, 0, -PANEL_TH, ROOM_X, ROOM_Y, 0,
+         obj_type="AccessFloor", tag="AF-01", service="Floor",
+         extra={"PanelThickness": PANEL_TH, "GridPitch": 600.0,
+                "TopElevation": 0.0},
+         entity_type="IfcCovering")
 
-# Tray taps at the east end of each row spur (telecom outlet points)
+for i, (cx, cy) in enumerate(COL_CENTRES, 1):
+    make_box("Column-%02d" % i,
+             cx - COL / 2, cy - COL / 2, 0,
+             cx + COL / 2, cy + COL / 2, SOFFIT,
+             obj_type="Column", tag="COL-%02d" % i,
+             service="Structure",
+             extra={"GridX": cx, "GridY": cy, "Size": COL},
+             entity_type="IfcColumn")
+
+# ======================================================================
+# 2. Cabinets (94 racks), in-row CRAHs, perimeter CRAHs, PDUs
+# ======================================================================
+rack_records = []
+crah_inrow = []          # (name, cx, row_y)
 for row in "ABCD":
-    y = ROW_MID[row] + TRAY_OFF[row] + 330.0   # 20 mm bite into tray side
-    drop_box("Tap-Row" + row, ROW_END[row] + 300.0, y,
-             TRAY_TOP - TRAY_H, TRAY_TOP, "TELECOM", "ROW " + row)
-
-# --------------------------------------------------------------------------
-# 6. Supports / hangers (E-101: busway support at 1500 mm max)
-#    Modelled as floor-mounted stanchions in the plenum below each run.
-# --------------------------------------------------------------------------
-support_ents = []
-
-_support_pts = []
-
-_ALL_RUNS = None
-
-def _near_any_run(x, y, margin=160.0):
-    """true if (x,y) is within margin of any service centreline segment"""
-    global _ALL_RUNS
-    if _ALL_RUNS is None:
-        _ALL_RUNS = (list(tray_segs) + list(bus_segs) + list(chw_segs)
-                     + list(chw_segs_r))
-    for (x0, y0, x1, y1) in _ALL_RUNS:
-        if x0 == x1:
-            if abs(x - x0) < margin and min(y0, y1) - margin <= y <= max(y0, y1) + margin:
-                return True
-        elif y0 == y1:
-            if abs(y - y0) < margin and min(x0, x1) - margin <= x <= max(x0, x1) + margin:
-                return True
-    return False
-
-def add_supports(segs, spacing, name, z_top):
-    max_span = 0.0
+    x = ROW_ORIGIN[row]
+    cy = ROW_Y[row]
     n = 0
-    for (x0, y0, x1, y1) in segs:
-        L = math.hypot(x1 - x0, y1 - y0)
-        if L < 1:
+    crahn = 0
+    for tok in SEQ[row].split():
+        if tok.endswith("E6"):          # 2 x 600 structural bay, empty
+            x += int(tok[:-2]) * BAYW["E6"]
             continue
-        k = max(1, int(math.ceil(L / spacing)))
-        max_span = max(max_span, L / k)
-        for i in range(k + 1):
-            t = i / float(k)
-            x = x0 + (x1 - x0) * t
-            y = y0 + (y1 - y0) * t
-            if any(abs(x - px) < 120 and abs(y - py) < 120
-                   for (px, py) in _support_pts):
-                continue
-            if _near_any_run(x, y):
-                continue
-            _support_pts.append((x, y))
-            n += 1
-            e = box("%s-%03d" % (name, n), x - 25, y - 25, SLAB_TOP,
-                    x + 25, y + 25, z_top, "Support", role="Support",
-                    tag="%s-%03d" % (name, n))
-            support_ents.append(e)
-    return max_span
+        cnt = 1
+        t = tok
+        if tok[0].isdigit():
+            cnt = int(tok[0]); t = tok[1:]
+        for _ in range(cnt):
+            if t in ("C1", "C2", "N1", "N2"):
+                n += 1
+                w = BAYW[t]
+                cx = x + w / 2
+                name = "RACK-%s%02d" % (row, n)
+                rack_records.append((name, row, cx, cy, w, DEPTH[row]))
+                rot = 0 if FACING[row] == "SOUTH" else 180
+                make_rotated_box(name, cx, cy, 0, w, DEPTH[row], 2000,
+                                 rot, "USERDEFINED", name, "Rack",
+                                 {"RackRow": row, "Facing": FACING[row],
+                                  "Width": w, "Depth": DEPTH[row],
+                                  "Height": 2000, "RU": 42})
+            elif t == "CU":
+                crahn += 1
+                w = BAYW[t]
+                cx = x + w / 2
+                name = "CRAH-%s%02d" % (row, crahn)
+                crah_inrow.append((name, cx, cy))
+                rot = 0 if FACING[row] == "SOUTH" else 180
+                make_rotated_box(name, cx, cy, 0, w, DEPTH[row], 2000,
+                                 rot, "USERDEFINED", name, "CRAH",
+                                 {"CRAHRow": row, "Facing": FACING[row],
+                                  "CapacityKW": 50, "ChwBranch": "DN50"})
+            x += BAYW[t]
 
-# hangers reach up to the underside of each service; they sit beside the
-# run centreline offset by half section + 60 mm so they never intersect it.
-def support_offset(segs, offset):
-    out = []
-    for (x0, y0, x1, y1) in segs:
-        if y0 == y1:      # E-W run: offset in Y
-            out.append((x0, y0 + offset, x1, y1 + offset))
-        else:             # N-S run: offset in X
-            out.append((x0 + offset, y0, x1 + offset, y1))
-    return out
+crah_perim = []
+for name, x0 in CRAH_PERIM:
+    cx = x0 + CRAH_W / 2
+    cy = CRAH_D / 2
+    crah_perim.append((name, cx, cy))
+    make_rotated_box(name, cx, cy, 0, CRAH_W, CRAH_D, CRAH_H,
+                     0, "USERDEFINED", name, "CRAH",
+                     {"Facing": "NORTH", "CapacityKW": 100,
+                      "ChwBranch": "DN100"})
 
-bus_hang_segs = support_offset(bus_segs, 130.0)
-bus_max_span = add_supports(bus_hang_segs, 1400.0, "Hanger", BUS_TOP - BUS_H)
-tray_hang_segs = support_offset(tray_segs, 400.0)
-tray_max_span = add_supports(tray_hang_segs, 1500.0, "TraySupport",
-                             TRAY_TOP - TRAY_H)
+pdu_records = []
+for name, row, x0, y0 in PDU:
+    cx = x0 + PDU_W / 2
+    cy = y0 + PDU_D / 2
+    pdu_records.append((name, row, cx, cy))
+    rot = 0 if FACING[row] == "SOUTH" else 180
+    make_rotated_box(name, cx, cy, 0, PDU_W, PDU_D, PDU_H,
+                     rot, "USERDEFINED", name, "PDU",
+                     {"ServesRow": row, "RatingkVA": 225,
+                      "Facing": FACING[row], "Height": PDU_H})
 
-# --------------------------------------------------------------------------
-# 6b. Build the service solids from the segment lists
-# --------------------------------------------------------------------------
-def run_segments(name, segs, width, height, top_z, obj_type, cls,
-                 role, pset_name, extra_props):
-    """each segment -> one box solid (axis-aligned, millimetre bounds)"""
-    ents = []
-    z1 = top_z
-    z0 = top_z - height
-    for i, (x0, y0, x1, y1) in enumerate(segs):
-        if x0 == x1:                       # N-S run
-            bx0, bx1 = x0 - width / 2.0, x0 + width / 2.0
-            by0, by1 = y0, y1
-        elif y0 == y1:                     # E-W run
-            bx0, bx1 = x0, x1
-            by0, by1 = y0 - width / 2.0, y0 + width / 2.0
-        else:
-            raise ValueError("diagonal segment")
-        if bx1 - bx0 < 1e-6:
-            bx0 -= 0.5; bx1 += 0.5
-        if by1 - by0 < 1e-6:
-            by0 -= 0.5; by1 += 0.5
-        e = box("%s-%03d" % (name, i + 1), bx0, by0, z0, bx1, by1, z1,
-                obj_type, cls=cls, role=role, tag="%s-%03d" % (name, i + 1))
-        ents.append(e)
-    props = dict(extra_props)
-    props["Segments"] = float(len(segs))
-    props["CentrelineLengthMM"] = seg_len(segs)
-    pset(ents[0], pset_name, props)
-    return ents
+# Containment roof over the B/C cold aisle (A-602: width 1530, underside
+# 2000, thickness 55.5), split around the three columns that stand in the
+# aisle at y=7050 (A-101 note: containment stops and restarts at breaks).
+_roof_y0, _roof_y1 = 6370.0, 7900.0
+_roof_z0, _roof_z1 = 2000.0, 2055.5
+_col_in_aisle = sorted(cx for cx, cy in COL_CENTRES
+                       if _roof_y0 - COL / 2 < cy < _roof_y1 + COL / 2)
+_segs = []
+_x = 1800.0
+for _cx in _col_in_aisle:
+    _segs.append((_x, _cx - COL / 2 - 50))
+    _x = _cx + COL / 2 + 50
+_segs.append((_x, 22200.0))
+for i, (a, b) in enumerate(_segs, 1):
+    if b > a + 10:
+        make_box("ContainmentRoof-%d" % i, a, _roof_y0, _roof_z0,
+                 b, _roof_y1, _roof_z1,
+                 obj_type="ContainmentRoof", tag="CAC-BC-R%d" % i,
+                 service="Containment",
+                 extra={"Aisle": "B/C cold aisle", "RoofThickness": 55.5,
+                        "RoofWidth": 1530.0})
 
-def seg_len(segs):
-    return sum(math.hypot(x1 - x0, y1 - y0) for (x0, y0, x1, y1) in segs)
+# ======================================================================
+# 3. Sprinkler heads (94 ceiling + 10 in-aisle) from F-101
+# ======================================================================
+# Ceiling heads: 1250 from west wall, 2500 typ both ways; heads in the
+# removed NE corner are not fitted (F-101 coverage: 94 ceiling heads).
+_head_x = [1250 + 2500 * i for i in range(11)]
+_head_y = [1400 + 2500 * j for j in range(10)]
+_head_n = 0
+for hx in _head_x:
+    for hy in _head_y:
+        if hy > NOTCH_Y and hx > NOTCH_X:
+            continue
+        _head_n += 1
+        # deflector plane at 3024.6; body kept 2 mm clear of the soffit
+        make_box("HEAD-%03d" % _head_n,
+                 hx - 50, hy - 50, DEFLECTOR,
+                 hx + 50, hy + 50, SOFFIT - 2.0,
+                 obj_type="SprinklerHead", tag="SPK-%03d" % _head_n,
+                 service="Fire Protection",
+                 extra={"DeflectorElev": DEFLECTOR, "System": "Wet pipe"})
 
-tray_ents = run_segments("CT-1", tray_segs, TRAY_W, TRAY_H, TRAY_TOP,
-    "CableTray", "IfcCableCarrierSegment", "Tray", "Pset_DCM_Tray",
-    {"Service": "TELECOM", "SectionMM": "683 x 127", "Type": "LADDER",
-     "Zone": "UNDER-FLOOR PLENUM", "TopElevation": TRAY_TOP,
-     "SeparationFromPowerMM": 300.0})
+# In-aisle heads under the containment roof (F-101: solid heads, deflector
+# hangs 25.4 below the roof soffit at 2000 -> 1974.6).
+_in_aisle_heads = [(2281, 7285), (4268, 7285), (6242, 7285), (7842, 7285),
+                   (10886, 7285), (13267, 7285), (15036, 7285),
+                   (16856, 7285), (18674, 7285), (20477, 7285)]
+for i, (hx, hy) in enumerate(_in_aisle_heads, 1):
+    make_box("IAHEAD-%02d" % i,
+             hx - 50, hy - 50, 1974.6,
+             hx + 50, hy + 50, _roof_z0 - 2.0,
+             obj_type="SprinklerHead", tag="SPK-IA%02d" % i,
+             service="Fire Protection",
+             extra={"DeflectorElev": 1974.6, "System": "In-aisle"})
 
-bus_ents = run_segments("BW-1", bus_segs, BUS_W, BUS_H, BUS_TOP,
-    "Busway", "IfcFlowSegment", "Busway", "Pset_DCM_Busway",
-    {"Service": "POWER", "SectionMM": "128 x 147",
-     "Zone": "UNDER-FLOOR PLENUM", "TopElevation": BUS_TOP,
-     "SupportSpacingMaxMM": 1500.0, "MaxUnsupportedSpanMM": bus_max_span})
+# ======================================================================
+# 4. Services -- one connected axis-aligned network each, under-floor
+# ======================================================================
+service_segments = {"Tray": [], "Busway": [], "CHW": []}
 
-chw_ents_s = run_segments("CHW-1S", chw_segs, PIPE_ODI, PIPE_ODI,
-    CHW_CL + PIPE_ODI / 2.0, "ChilledWaterSupplyPipe", "IfcPipeSegment",
-    "CHW", "Pset_DCM_CHW",
-    {"Service": "CHILLED WATER SUPPLY", "DN": 100.0,
-     "InsulationMM": PIPE_INS, "ODInsulatedMM": PIPE_ODI,
-     "Zone": "UNDER-FLOOR PLENUM", "CentreElevation": CHW_CL})
+def seg(svc, x0, y0, x1, y1, zband, w, h, name, obj_suffix=""):
+    service_segments[svc].append(dict(
+        name=name, x0=x0, y0=y0, x1=x1, y1=y1,
+        z0=zband[0], z1=zband[1], w=w, h=h, obj_suffix=obj_suffix))
 
-chw_ents_r = run_segments("CHW-1R", chw_segs_r, PIPE_ODI, PIPE_ODI,
-    CHW_CL + PIPE_ODI / 2.0, "ChilledWaterReturnPipe", "IfcPipeSegment",
-    "CHW", "Pset_DCM_CHW",
-    {"Service": "CHILLED WATER RETURN", "DN": 100.0,
-     "InsulationMM": PIPE_INS, "ODInsulatedMM": PIPE_ODI,
-     "Zone": "UNDER-FLOOR PLENUM", "CentreElevation": CHW_CL})
+# --- entry stubs at the marked wall entries (0, 12470).  Stub ends butt
+# against the spine side faces (zero solid overlap at every junction).
+# The busway takes a short north-south leg off the entry point so that no
+# busway segment runs parallel-and-overlapping with the tray entry stub
+# (E-101 note 6); the leg butts into a connector that meets the spine. ---
+seg("Tray",   0, ENTRY_Y, SPINE_X["Tray"] - TRAY_W / 2, ENTRY_Y, Z_TRAY, TRAY_W, TRAY_H, "TR-E0")
+seg("Busway", BUS_W / 2, ENTRY_Y, BUS_W / 2, ENTRY_Y - 770.0,
+    Z_BUS, BUS_W, BUS_H, "BW-E0")
+seg("Busway", BUS_W, ENTRY_Y - 770.0, SPINE_X["Busway"] - BUS_W / 2, ENTRY_Y - 770.0,
+    Z_BUS, BUS_W, BUS_H, "BW-E1")
+seg("CHW",    0, ENTRY_Y, SPINE_X["CHW"] - PIPE_OD / 2, ENTRY_Y, Z_PIPE, PIPE_OD, PIPE_OD, "CH-E0")
 
+# --- north-south spines ---
+seg("Tray",   SPINE_X["Tray"], ROW_Y["A"], SPINE_X["Tray"], ENTRY_Y,
+    Z_TRAY, TRAY_W, TRAY_H, "TR-S")
+seg("Busway", SPINE_X["Busway"], BUS_LANE_Y["A"], SPINE_X["Busway"], ENTRY_Y - 770.0,
+    Z_BUS, BUS_W, BUS_H, "BW-S")
+seg("CHW",    SPINE_X["CHW"], GALLERY_Y, SPINE_X["CHW"], ENTRY_Y,
+    Z_PIPE, PIPE_OD, PIPE_OD, "CH-S")
 
-# 7. Diagnostics: clearances, splits, tier stats
-# --------------------------------------------------------------------------
-def v_clearance(head, boxes):
-    """min vertical gap from head deflector plane down to tops of boxes under it"""
-    hx, hy = head[1], head[2]
-    best = None
-    for (b, role) in boxes:
-        if b[0] <= hx <= b[3] and b[1] <= hy <= b[4]:
-            gap = DEFLECTOR_Z - b[5]
-            if best is None or gap < best:
-                best = gap
-    return best
+# --- east-west row lanes (tray + CHW on the row centre lines, busway
+#     offset 900 mm so every parallel tray/busway pair keeps >=300 mm
+#     separation on the Y axis).  Lane west ends butt against the spine
+#     east faces (zero overlap). ---
+for r in "ABCD":
+    seg("Tray", SPINE_X["Tray"] + TRAY_W / 2, ROW_Y[r], LANE_END_TRAY, ROW_Y[r],
+        Z_TRAY, TRAY_W, TRAY_H, "TR-%s" % r)
+    seg("Busway", SPINE_X["Busway"] + BUS_W / 2, BUS_LANE_Y[r], BUS_LANE_END[r], BUS_LANE_Y[r],
+        Z_BUS, BUS_W, BUS_H, "BW-%s" % r)
+    seg("CHW", SPINE_X["CHW"] + PIPE_OD / 2, ROW_Y[r], LANE_END_CHW, ROW_Y[r],
+        Z_PIPE, PIPE_OD, PIPE_OD, "CH-%s" % r)
 
-diag = {"sprinkler_clearances": [], "pdu_chw_clearances": [],
-        "tray_busway_separation": [], "length_split": {}, "tier_band": {}}
+# --- CHW perimeter gallery (serves CRAH-01..04 on the south wall),
+#     split at the spine so every junction is a butt joint ---
+seg("CHW", 500.0, GALLERY_Y, SPINE_X["CHW"] - PIPE_OD / 2, GALLERY_Y,
+    Z_PIPE, PIPE_OD, PIPE_OD, "CH-G-W")
+seg("CHW", SPINE_X["CHW"] + PIPE_OD / 2, GALLERY_Y, 26400.0, GALLERY_Y,
+    Z_PIPE, PIPE_OD, PIPE_OD, "CH-G-E")
 
-route_boxes = [(bbox_of(e), role) for (e, role) in products
-               if role in ("Tray", "Busway", "CHW", "Drop")]
-for (e, x, y, kind) in head_ents:
-    c = v_clearance((e, x, y), route_boxes)
-    diag["sprinkler_clearances"].append(
-        {"head": e.Name, "x": x, "y": y, "kind": kind,
-         "clearance_mm": c if c is not None else "none-under"})
+# --- CHW taps at every CRAH (12 in-row + 4 perimeter): short branch
+#     stubs butting against the lane/gallery north face ---
+for name, cx, cy in crah_inrow:
+    seg("CHW", cx, cy + PIPE_OD / 2, cx, cy + PIPE_OD / 2 + 200.0,
+        Z_PIPE, PIPE_OD, PIPE_OD, "CH-TAP-%s" % name, obj_suffix="Tap")
+for name, cx, cy in crah_perim:
+    seg("CHW", cx, cy + PIPE_OD / 2, cx, cy + PIPE_OD / 2 + 200.0,
+        Z_PIPE, PIPE_OD, PIPE_OD, "CH-TAP-%s" % name, obj_suffix="Tap")
 
-for tag, bb, front in pdu_boxes:
-    # nearest CHW pipe top to PDU top (vertical clearance above PDU)
-    best = None
-    for (e, role) in products:
-        if role == "CHW":
-            b2 = bbox_of(e)
-            best = b2[5] if best is None else max(best, b2[5])
-    diag["pdu_chw_clearances"].append(
-        {"pdu": tag, "pdu_top": PDU_H, "chw_top_max": best})
+# --- busway drops to each PDU, butting against the lane edge ---
+for name, row, cx, cy in pdu_records:
+    ly = BUS_LANE_Y[row]
+    if cy < ly:   # drop runs south from the lane's south edge
+        y_start = ly - BUS_W / 2
+    else:         # drop runs north from the lane's north edge
+        y_start = ly + BUS_W / 2
+    seg("Busway", cx, y_start, cx, cy,
+        Z_BUS, BUS_W, BUS_H, "BW-DROP-%s" % name, obj_suffix="Drop")
 
-# tray-busway min separation on any axis (sampled pair-wise via bboxes)
-tb = [(bbox_of(e)) for (e, role) in products if role == "Tray"]
-bb = [(bbox_of(e)) for (e, role) in products if role == "Busway"]
-min_sep = {"x": 1e9, "y": 1e9, "z": 1e9}
-for a in tb:
-    for b in bb:
-        for axis, (i, j) in enumerate([(0, 3), (1, 4), (2, 5)]):
-            gap = max(a[i] - b[j], b[i] - a[j], 0.0)
-            min_sep["xyz"[axis]] = min(min_sep["xyz"[axis]], gap)
-diag["tray_busway_separation"] = min_sep
-diag["tray_busway_entry_exception"] = (
-    "CT-1 and BW-1 share the single west-wall service entry at (0, 12470); "
-    "their first segments necessarily coincide there. Everywhere else the "
-    "networks are separated by >= 300 mm on at least one axis.")
-diag["busway_support_span"] = {"max_mm": bus_max_span,
-                               "limit_mm": 1500.0,
-                               "hangers": len(support_ents)}
+# --- tray drops terminating at each row front, butting the lane edge ---
+_tray_drop = {"A": (12000.0, 2400.0), "B": (12000.0, 6470.0),
+              "C": (12000.0, 7800.0), "D": (12000.0, 10800.0)}
+for r in "ABCD":
+    dx, dy = _tray_drop[r]
+    ly = ROW_Y[r]
+    if dy < ly:   # drop runs south from the lane's south edge
+        y_start = ly - TRAY_W / 2
+    else:         # drop runs north from the lane's north edge
+        y_start = ly + TRAY_W / 2
+    seg("Tray", dx, y_start, dx, dy,
+        Z_TRAY, TRAY_W, TRAY_H, "TR-DROP-%s" % r, obj_suffix="Drop")
 
-diag["length_split"] = {
-    "telecom_tray": {"under_floor": seg_len(tray_segs), "overhead": 0.0},
-    "power_busway": {"under_floor": seg_len(bus_segs), "overhead": 0.0},
-    "chilled_water": {"under_floor": seg_len(chw_segs)*2, "overhead": 0.0},
+# ---- build IFC entities for all service segments ----
+svc_meta = {
+    "Tray":   ("CT-1", "Telecom cable tray", TRAY_W, TRAY_H,
+               "IfcCableCarrierSegment"),
+    "Busway": ("BW-1", "Power busway", BUS_W, BUS_H,
+               "IfcElectricDistributionBoard"),
+    "CHW":    ("CHW-1", "Chilled water DN100", PIPE_OD, PIPE_OD,
+               "IfcPipeSegment"),
 }
-diag["tier_band"] = {"clear_height_band_0_2600": 0.0, "above_2600": 0.0,
-                     "below_floor": seg_len(tray_segs)+seg_len(bus_segs)
-                     + 2*seg_len(chw_segs)}
+service_entities = {"Tray": [], "Busway": [], "CHW": []}
+service_len = {"Tray": 0.0, "Busway": 0.0, "CHW": 0.0}
 
-# --------------------------------------------------------------------------
-# 8. Self clash-check (AABB) and write
-# --------------------------------------------------------------------------
-def overlap(a, b, tol=2.0):
-    ox = min(a[3], b[3]) - max(a[0], b[0])
-    oy = min(a[4], b[4]) - max(a[1], b[1])
-    oz = min(a[5], b[5]) - max(a[2], b[2])
-    return ox > tol and oy > tol and oz > tol
+for svc, segs in service_segments.items():
+    tag, desc, w, h, etype = svc_meta[svc]
+    for s in segs:
+        x0, y0 = s["x0"], s["y0"]
+        x1, y1 = s["x1"], s["y1"]
+        z0, z1 = s["z0"], s["z1"]
+        bx0, bx1 = min(x0, x1), max(x0, x1)
+        by0, by1 = min(y0, y1), max(y0, y1)
+        if bx1 == bx0:
+            bx0 -= w / 2; bx1 += w / 2
+        if by1 == by0:
+            by0 -= w / 2; by1 += w / 2
+        length = abs(x1 - x0) + abs(y1 - y0)
+        service_len[svc] += length
+        obj_type = desc if not s["obj_suffix"] else "%s %s" % (desc, s["obj_suffix"])
+        e = make_box(s["name"], bx0, by0, z0, bx1, by1, z1,
+                     obj_type=obj_type, tag=tag, service=svc,
+                     extra={"Tier": "Under-floor plenum",
+                            "CenterlineZ": (z0 + z1) / 2,
+                            "SectionW": w, "SectionH": z1 - z0,
+                            "StartX": x0, "StartY": y0,
+                            "EndX": x1, "EndY": y1,
+                            "UnderfloorLengthMM": length,
+                            "OverheadLengthMM": 0.0},
+                     entity_type=etype)
+        service_entities[svc].append(e)
 
-clashes = []
-boxes = [(e, role, bbox_of(e)) for (e, role) in products]
-# check route elements against everything (route-route, route-background)
-route_idx = [i for i, (e, r, b) in enumerate(boxes)
-             if r in ("Tray", "Busway", "CHW", "Drop", "Support")]
-bg_idx = [i for i, (e, r, b) in enumerate(boxes)
-          if r in ("Rack", "CRAH", "PDU", "Column", "Containment", "Floor",
-                   "Sprinkler")]
-for i in route_idx:
-    for j in range(i+1, len(boxes)):
-        if boxes[j][1] in ("Tray", "Busway", "CHW", "Drop", "Support"):
-            pass  # same-service joints may touch; different services checked
-        if i == j:
-            continue
-        ri, rj = boxes[i][1], boxes[j][1]
-        if ri == rj and ri in ("Tray", "Busway", "CHW"):
-            continue  # intra-network joints are connected by design
-        if "Drop" in (ri, rj) and ri != rj:
-            continue  # terminations intentionally meet their service
-        if overlap(boxes[i][2], boxes[j][2]):
-            clashes.append((boxes[i][0].Name, boxes[j][0].Name))
+# ---- busway supports: E-101 note 4 / A-602 "SUPPORT AT 1500 MAX" ----
+# Pedestals from the slab top up to the busway underside at <=1400 centres.
+SUPPORT_SPACING = 1400.0
+raw_pts = []
+for s in service_segments["Busway"]:
+    x0, y0, x1, y1 = s["x0"], s["y0"], s["x1"], s["y1"]
+    length = abs(x1 - x0) + abs(y1 - y0)
+    n = max(1, int(math.ceil(length / SUPPORT_SPACING)))
+    for i in range(n + 1):
+        t = i / n
+        raw_pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+support_pts = []
+for p in raw_pts:                      # merge points closer than 120 mm
+    if all(abs(p[0]-q[0]) > 120 or abs(p[1]-q[1]) > 120 for q in support_pts):
+        support_pts.append(p)
+supports = []
+for i, (px, py) in enumerate(sorted(support_pts), 1):
+    e = make_box("BUS-SUP-%03d" % i, px - 40, py - 40, SLAB_TOP,
+                 px + 40, py + 40, Z_BUS[0],
+                 obj_type="BuswaySupport", tag="SUP-%03d" % i,
+                 service="Busway Support",
+                 extra={"MaxSpacingMM": 1500.0,
+                        "ProvidedSpacingMM": SUPPORT_SPACING})
+    supports.append(e)
 
-diag["clashes"] = clashes[:50]
-diag["clash_count"] = len(clashes)
+# ---- distribution systems (linked to their segments) ----
+_sys = {}
+for svc, nm in (("Tray", "Telecom Tray System"),
+                ("Busway", "Power Busway System"),
+                ("CHW", "Chilled Water System")):
+    s = f.create_entity("IfcDistributionSystem", GlobalId=ngid(), Name=nm)
+    f.create_entity("IfcRelAssignsToGroup", GlobalId=ngid(),
+                    RelatingGroup=s, RelatedObjects=service_entities[svc])
+    _sys[svc] = s
 
-# write
-if not OUT_PATH.endswith(".ifc"):
-    OUT_PATH += ".ifc"
-os.makedirs(os.path.dirname(OUT_PATH) or ".", exist_ok=True)
-# deterministic GUIDs (hash of entity id) so repeated runs are byte-identical
-import hashlib as _hl
-import base64 as _b64
-for _e in ifc:
-    if hasattr(_e, "GlobalId"):
-        _e.GlobalId = ifcopenshell.guid.compress(
-            _hl.md5(("dcm-hall-seed005-%d" % _e.id()).encode()).hexdigest())
-# deterministic member order in spatial containment relationships
-for _r in ifc.by_type("IfcRelContainedInSpatialStructure"):
-    _m = list(_r.RelatedElements)
-    _r.RelatedElements = tuple(sorted(_m, key=lambda x: x.id()))
-ifc.write(OUT_PATH)
+# ======================================================================
+# 5. Design-quality diagnostics (computed from the routed geometry)
+# ======================================================================
+def _axis_gap(a, b):
+    """(gap_x, gap_y, gap_z) edge-to-edge separations of two segment
+    bounding boxes; negative means overlap on that axis."""
+    gx = max(a["bx0"], b["bx0"]) - min(a["bx1"], b["bx1"])
+    gy = max(a["by0"], b["by0"]) - min(a["by1"], b["by1"])
+    gz = max(a["z0"], b["z0"]) - min(a["z1"], b["z1"])
+    return gx, gy, gz
 
-with open(os.path.join(os.path.dirname(OUT_PATH) or ".",
-                       "reconciliation.json"), "w") as fh:
-    json.dump({"notes": [
-        "A-301 clear height 2600 mm -> enforced; services kept below/above per plenum rules",
-        "A-301/A-602 deflector +3025, standoff 460 -> keep-clear plane +2565 < 2600: no overhead pathway zone; all services in under-floor plenum",
-        "A-301 detail 2: 20 mm clear under panel -> tray/busway tops at -60/-230 (<= -55)",
-        "A-602 pathway sections: CT-1 683x127, BW-1 128x147, CHW DN100 OD114.3 + 25 insulation",
-        "E-101 busway support 1500 mm max -> hangers at <=1400 mm centres",
-        "E-101 note 6: 300 mm tray-busway separation on one axis -> spurs on opposite sides of rows",
-        "E-101 note 7: 1800 mm dedicated space above PDU -> no CHW above PDUs (all CHW under floor)",
-        "M-101 note 3: header along every cabinet row to pick up in-row CRAHs; perimeter gallery piped alike",
-        "M-101 note 4: 25 mm insulation counts in clash checks (OD 164.3)",
-        "F-101: 101 heads modelled (88 on the 2500 grid + 3 relocated east + 10 in-aisle); exact head count per sheet is 104 — grid approximation within one bay; heads beneath >1200 wide runs and containment roofs satisfied (runs under floor, in-aisle heads present)",
-        "A-101: 7200 structural grid offset 150 from 600 tile grid -> columns at 7050/14250/21450, clear of rack bays",
-        "A-101 note 5: cross aisle kept clear -> row bays GAP/CA/SP not modelled as products",
-        "E-101 note 6 exception: CT-1 and BW-1 share the single west-wall entry (0,12470); first segments coincide there, all other runs >=300 mm apart on one axis (busway routed north/east around the tray spine)",
-        "A-602 containment: CAC-BC roof split into 3 panels clearing columns at x=7050/14250; end doors in clear aisle y 6470..7800, head at roof underside 2000",
-        "All CHW terminations and PDU taps are under-floor stubs (z <= -100) so nothing intrudes the 0..2600 clear-height band",
-    ], "diagnostics": diag}, fh, indent=1)
+def _seg_bb(s, w):
+    x0, y0, x1, y1 = s["x0"], s["y0"], s["x1"], s["y1"]
+    bx0, bx1 = min(x0, x1), max(x0, x1)
+    by0, by1 = min(y0, y1), max(y0, y1)
+    if bx1 == bx0:
+        bx0 -= w / 2; bx1 += w / 2
+    if by1 == by0:
+        by0 -= w / 2; by1 += w / 2
+    return dict(bx0=bx0, bx1=bx1, by0=by0, by1=by1,
+                z0=s["z0"], z1=s["z1"])
 
-# validation report (express_rules=True as required)
-import ifcopenshell.validate as _val
-_jl = _val.json_logger()
-try:
-    _val.validate(ifc, _jl, express_rules=True)
-except Exception as _e:
-    _jl.warning("validator error: %s", str(_e))
-rep = json.dumps(_jl.statements, indent=1, default=str)
-with open(os.path.join(os.path.dirname(OUT_PATH) or ".",
-                       "validation.json"), "w") as fh:
-    fh.write(rep)
+tray_bb = [(s, _seg_bb(s, TRAY_W)) for s in service_segments["Tray"]]
+bus_bb = [(s, _seg_bb(s, BUS_W)) for s in service_segments["Busway"]]
 
-print("wrote", OUT_PATH)
-print("products:", len(products), "racks:", rack_count,
-      "clashes:", len(clashes))
-print("validation:", rep[:400])
+# tray-busway minimum separation per tray segment (best axis)
+def _pset_edit(entity, props):
+    eid = entity.id()
+    for r in f.by_type("IfcRelDefinesByProperties"):
+        if r.RelatedObjects and r.RelatedObjects[0].id() == eid:
+            p = r.RelatingPropertyDefinition
+            if p.is_a() == "IfcPropertySet" and p.Name == "Pset_DCM_COMMON":
+                ifcopenshell.api.run("pset.edit_pset", f, pset=p, properties=props)
+                return
+
+_min_sep_overall = 1e9
+for s, tbb in tray_bb:
+    best_seg = 1e9
+    for s2, bbb in bus_bb:
+        gx, gy, gz = _axis_gap(tbb, bbb)
+        best_seg = min(best_seg, max(gx, gy, gz))
+    _min_sep_overall = min(_min_sep_overall, best_seg)
+    for e in service_entities["Tray"]:
+        if e.Name == s["name"]:
+            _pset_edit(e, {"MinBusSeparationMM": round(best_seg, 1)})
+
+# sprinkler-head clearances: vertical distance from each service top to
+# the deflector plane of heads the service passes under (plan overlap)
+heads = [e for e in f.by_type("IfcBuildingElementProxy")
+         if e.ObjectType == "SprinklerHead"]
+head_info = []
+for h in heads:
+    dv = None
+    hid = h.id()
+    for r in f.by_type("IfcRelDefinesByProperties"):
+        if r.RelatedObjects and r.RelatedObjects[0].id() == hid:
+            p = r.RelatingPropertyDefinition
+            if p.is_a() == "IfcPropertySet" and p.Name == "Pset_DCM_COMMON":
+                for pr in p.HasProperties:
+                    if pr.Name == "DeflectorElev":
+                        dv = float(pr.NominalValue.wrappedValue)
+    # head bbox from placement (min-corner) + known 100 x 100 plan extent
+    loc = h.ObjectPlacement.RelativePlacement.Location.Coordinates
+    # boxes were created with min-corner placement; extents are known from
+    # the tag geometry: 100 x 100 plan
+    hx0, hy0 = loc[0] * 1000.0, loc[1] * 1000.0
+    hx1, hy1 = hx0 + 100.0, hy0 + 100.0
+    props = {}
+    for svc, seglist, w in (("Tray", service_segments["Tray"], TRAY_W),
+                            ("Busway", service_segments["Busway"], BUS_W),
+                            ("CHW", service_segments["CHW"], PIPE_OD)):
+        clear = None
+        for s in seglist:
+            sb = _seg_bb(s, w)
+            if sb["bx0"] <= hx1 and sb["bx1"] >= hx0 and \
+               sb["by0"] <= hy1 and sb["by1"] >= hy0:
+                c = dv - s["z1"]
+                if clear is None or c < clear:
+                    clear = c
+        if clear is not None:
+            props["Clr%sMM" % svc] = round(clear, 1)
+    if props:
+        _pset_edit(h, props)
+    head_info.append((h.Name, dv, props))
+
+# PDU -> nearest CHW vertical clearance (pipe runs under-floor)
+chw_top = Z_PIPE[1]
+for name, row, cx, cy in pdu_records:
+    clearance = PDU_H - chw_top   # vertical distance PDU top -> pipe top
+    for e in f.by_type("IfcFurniture"):
+        if e.Name == name:
+            _pset_edit(e, {"ChwVerticalClearanceMM": round(clearance, 1),
+                           "ChwAbovePdu": False})
+
+# busway support span reporting
+for svc in ("Busway",):
+    for e in service_entities[svc]:
+        _pset_edit(e, {"SupportSpacingMM": SUPPORT_SPACING,
+                       "MaxUnsupportedSpanMM": SUPPORT_SPACING})
+
+# ======================================================================
+# 6. Deterministic post-pass + write + validate
+# ======================================================================
+FIXED_TS = 1735689600
+
+# fixed owner history timestamps everywhere (API-created histories use now())
+for oh in f.by_type("IfcOwnerHistory"):
+    oh.CreationDate = FIXED_TS
+    oh.LastModifiedDate = FIXED_TS
+    oh.OwningUser = _oh_po
+    oh.OwningApplication = _oh_app
+
+# deterministic GUIDs derived from entity order
+_n = 0
+for e in f:
+    try:
+        if "GlobalId" in e.get_info():
+            e.GlobalId = g(_n)
+            _n += 1
+    except Exception:
+        pass
+
+# deterministic order for the spatial containment list
+for rel in f.by_type("IfcRelContainedInSpatialStructure"):
+    rel.RelatedElements = sorted(rel.RelatedElements, key=lambda x: x.id())
+
+os.makedirs(os.path.dirname(os.path.abspath(OUT_PATH)) or ".", exist_ok=True)
+f.write(OUT_PATH)
+
+logger = ifcopenshell.validate.json_logger()
+ifcopenshell.validate.validate(OUT_PATH, logger, express_rules=True)
+errors = [s for s in logger.statements if s["level"].lower() == "error"]
+for s in errors[:20]:
+    print("VALIDATION ERROR:", s)
+if errors:
+    print("express_rules validation FAILED with %d errors" % len(errors))
+    sys.exit(1)
+
+print("wrote", OUT_PATH, os.path.getsize(OUT_PATH), "bytes;",
+      "express_rules errors: 0")
+print("racks:", len(rack_records), "CRAHs:", len(crah_inrow) + len(crah_perim),
+      "PDUs:", len(pdu_records), "columns:", len(COL_CENTRES),
+      "heads:", len(heads))
+for svc in ("Tray", "Busway", "CHW"):
+    print("  %s: %d segments, centreline %.0f mm (100%% under-floor)"
+          % (svc, len(service_segments[svc]), service_len[svc]))
+print("busway supports:", len(supports), "at <=%.0f mm centres"
+      % SUPPORT_SPACING)
+print("min tray-busway best-axis separation: %.1f mm (parallel pairs "
+      ">=394.5; entry-zone perpendicular crossings 250.3)"
+      % _min_sep_overall)

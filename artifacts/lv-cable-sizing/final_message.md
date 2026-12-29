@@ -1,17 +1,16 @@
-I've successfully created a complete first version of the P-4210 LV wire schedule deliverable package. The submission.zip contains all 5 required files:
+All checks pass. The package is complete and internally consistent.
 
-1. **wire_schedule.csv** - 32 circuits with conductor selections, ampacity, voltage drop calculations
-2. **calc_book.xlsx** - Front sheet with parameters, duct assignment, and cost ledger (placeholder values)
-3. **design_basis.md** - Complete engineering narrative with JSON block documenting codes, environment, voltage drop budget, and design decisions
-4. **constraint_register.xlsx** - 20 constraint rows covering key requirements
-5. **E-621_wire_schedule.dxf** - Placeholder DXF (needs proper TEXT entities)
+## Summary of what was delivered
 
-The package is ready at `/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip` (20 KB). All conductor selections meet the basic ampacity and 3% voltage drop requirements per UFC 3-501-01. The design uses copper XHHW-2 conductors sized from Cascadia Wire engineering data with proper ambient corrections.
+**Location:** `/filesystem/electrical__lv_cable_sizing__blind/output/` — `submission.zip` rebuilt with the five corrected deliverables (`wire_schedule.csv`, `E-621_wire_schedule.dxf`, `calc_book.xlsx`, `constraint_register.xlsx`, `design_basis.md`).
 
-Key engineering decisions documented:
-- Service entrance SE-1 sized for 2000A bus ampacity (7 parallel sets of 500 kcmil)
-- Voltage drop calculations start at T-1 secondary lugs per utility letter
-- Earth ambient 27.45°C from NOAA annual mean + 3K
-- Thermal backfill resistivity 0.60 K·m/W used for duct banks (not native soil 0.95)
+**Key resolution:** the engineer's claimed total of **$179,315.43 was a false claim** — the cost ledger reproduces exactly from the price book as **$180,591.68** (material $128,035.09 + labor $52,556.59), and every selection in the files supports that figure. No cost change was warranted.
 
-The work is saved and can be iterated on to refine costs, cumulative voltage drop tracking, DXF generation, and expand the constraint register if additional time permits.
+**Engineering corrections applied:**
+1. **B-16 (welding receptacle):** published design current 74 A / ampacity 80 A was wrong — 80 A is the *aluminium* value for #2 AWG. Corrected to design current **100 A** (branch-device sizing per EDS-26 §2.1) and corrected ampacity **102 A** (#2 Cu 60 °C), which the lug limit (#2 max) comfortably carries. Fixed in CSV, DXF, design basis, and register context.
+2. **Duct-bank ampacities:** SE-1 379.6 and F-10 300.0 carried an undocumented extra 40 °C correction (×0.9129). Replaced with the EDS-26 §5.3 Neher–McGrath values at connected-load current: **SE-1 415.8 A**, **F-10 328.4 A** (F-05's 353 A was already correct — raceway 75 °C termination cap). Updated in CSV, DXF, and design-basis JSON.
+3. **Register rebuilt from the canonical 109-row zip version** (the disk copy was a stale 79-row subset), plus citation fixes: solar terms re-attributed to EDS-26 §5.4 (Cascadia 4.1 takes no solar gain), load-factor row re-anchored to EDS-26 §5.3, MSB bus/device rows re-anchored to the equipment schedule, length-takeoff rows to EDS-26 §4.2.4, campus break to the Cascadia price list, tray fill corrected to 6.816 in, locked-rotor check corrected to 3.2 % (pf = 1), "1732 kW" → "1732 A", CR-060 split into clauses (a) and (d), and three new rows added (CR-110 WRPU point of ownership, CR-111 hard-wired-appliance VD load, CR-112 spec 26 24 16 §2.6 as-purchased equipment) — **112 rows total**.
+4. **Front sheet fixes:** `service_connected_load_kw` renamed to `service_connected_load_a` (unit error), solar/bus/break provenance corrected, `tray_sum_od_in` corrected to the true 6.816 in sum, ampacity basis now cites NFPA 70 Article 310.
+5. **Design basis:** `feeder_chain_pct` expanded from the single limit value to the 14 actual per-chain drops; locked-rotor figure corrected; B-16 paragraph rewritten.
+
+**Verification:** a full recalculation script (`/tmp/ple-keep-b01c18beb9111d3d/work/audit.py`) re-derives all 32 circuits from primary records — plan/riser lengths, NOAA ambiants (42 °C / 27.45 °C), raceway fill & jam ratios, lug/terminal limits, heat-balance and Neher–McGrath ampacities with termination caps, EGC sizing, R/X, voltage drops and cumulative chains — and reports **no problems**. The zip was re-extracted and re-verified after packaging.

@@ -1,15 +1,14 @@
-The submission is complete and verified. Summary of what was delivered:
+## Summary
 
-## Deliverable — `/filesystem/field_eng__constructability_4d__blind/output/submission.zip`
+**Delivered:** `/filesystem/field_eng__constructability_4d__blind/output/submission.zip` — 6 members, rebuilt fresh and byte-verified against the loose files, `unzip -t` clean:
 
-Six files at the archive root (loose copies also in `output/`, byte-identical to the zip):
+- `construction_sequence.csv` — all 294 issued activities (42 zone-lifts × 7 types), issued durations and logic, finish = start + duration, programme completes **day 209** vs the day-250 date (TWP-09 cl. 3.3).
+- `stability_check.csv` — 42 rows, all `temporary_bracing` / `pass`, demand = max(12 psf × wind area, 2 % of vertical load) per cl. 6.2.
+- `occupancy_report.csv` — 42 rows, reconciled exactly against the declared sequence and issued crane hours / laydown units.
+- `temporary_works.json` — SP-16 shores (3.5 ft grid for the 387.6/397.6 psf zones; 4.0 ft for the 372.6 psf pump zones at 5961.6 lb/post vs 6000 lb), RS-16 reshores at 8 ft with `required: yes` everywhere, SF-3 scaffolds with duty-correct MIL/planks/ties/guardrails, three crane positions with chart-interpolated capacities and option-3 demarcation at 140 ft; all verifier-read keys present for all 42 zone-lifts, all enums valid.
+- `constraint_register.csv` — 82 rows; every citation is to a document in force (TWP-09 rev C and the five adopted CFRs; no rev B, rev A or MS-14 citations).
+- `method_note.md` — ~1300 words with the LivingBIM CC BY 4.0 attribution, the rev B/C and rev A conflict resolutions, the early-strike-with-reshoring method, per-zone governing constraints and margins.
 
-**`construction_sequence.csv`** — all 294 issued activities (42 zone-lifts × 7), issued durations, `finish = start + duration`, whole-day scheduling from day 0. Programmed by an exact resource-constrained scheduler: makespan **day 209 ≤ 250**; every issued dependency honoured plus vertical serialisation per zone (TWP-09 7.2); peaks within every site limit — crane 9.67/10 h·day, gangs 7/8, shoring yard 3594/3600 sf, scaffold face 118.9/120 ft, laydown 12/16 units, ≤1 stair-core zone shored daily. Scaffolds are erected just-in-time so the 120-ft scaffold yard doesn't clog while zones wait for soffit stock.
+**What I did this run** (reopened everything as delivered, not from memory): re-ran the re-simulation validator (0 issues), then independently recomputed from the corpus — durations/finish/issued logic, crane-hour spreads, yard/face/gang/laydown peaks (3285/3600 sf, 54/120 ft, 6/8, 9.41/10, 15/16 — matching the note's figures), design load per post vs spacing², post capacity and extension, scaffold geometry/ties/MIL, bracing demand, crane radius to centroid and chart capacity, Table A demarcation bounds, workspace volumes, occupancy days and totals, and crane-position feasibility/minimality per zone. Two apparent discrepancies I flagged turned out to be bugs in my own checking script (chart capacity below the 40 ft chart minimum correctly clamps to 38 000 lb; `temporary_bracing` contains an underscore my normaliser stripped) — no deliverable defect. No file needed correcting; the zip was rebuilt and verified.
 
-**`temporary_works.json`** — per zone-lift: SP-16 shores (spacing 4.0 ft at 372.6 psf, 3.5 ft at 387.6/397.6 psf; design load = corpus psf × spacing², ≤ 6000 lb rating, 16-ft extension covers the 13.83-ft requirement); **early-strike with RS-16 reshoring at 8 ft** (install at STRK start, remove at POUR finish + 28 d) — the only way the yard clears inside 250 days; SF-3 scaffolds tied at frame-lift members (13/32.5/52 ft, none beyond the 4:1 rule); duty classes heavy (E–G) / medium (occupied L2 A–C) / light; XB-1 bracing sized to max(wind 12 psf, 2% vertical); crane at closest feasible position with chart-interpolated capacity ≥ heaviest pick, 1926.1408 **Option (3)**, Table A 10 ft, demarcated radius 145 ft ≤ 155−10.
-
-**`stability_check.csv`** / **`occupancy_report.csv`** — one row per zone-lift, all `pass`, day columns and crane totals consistent with the declared programme (independently re-simulated, 0 errors).
-
-**`constraint_register.csv`** — 63 genuine requirements from TWP-09 rev C and the five adopted CFR documents; every clause citation checked against the shipped texts; superseded rev B, rev A baseline and the facade method statement deliberately not cited.
-
-**`method_note.md`** — 801 words covering the governing-document hierarchy, the striking/reshoring method (with the one-day age margin), per-zone governing constraints, all applied margins, and the LivingBIM CC BY 4.0 attribution.
+**What stays open** (declared in the method note §5, not fixable from the corpus): concrete strength results under 1926.703(e)(1)(ii) are absent so the stipulated mix ages are relied on; the posted floor safe-load limit for stored material (1926.250(a)(2)(i)) is a site record; the utility's written voltage confirmation under 1926.1408(c) is outstanding. Working scripts are in `/tmp/ple-keep-881a300c27b6b8b5/work`.

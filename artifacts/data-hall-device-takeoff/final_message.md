@@ -1,67 +1,19 @@
-Delivered. Summary of what is on disk and what I found.
+All deliverables are complete, verified, and internally consistent.
 
-## Deliverable
+## Delivered
 
-- **`/filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip`** (8,634 B, verified to open, `testzip()` clean) containing the five named files: `takeoff.csv`, `locations.csv`, `bom.csv` (81 rows: attribution + purchase), `register.csv` (23 clauses), `basis.md`.
-- **`/tmp/ple-takeoff-3fc5b20c284b05ee/delivery.path`** → the absolute path above.
-- Scratch (outside the deliverables): `evidence.csv` (202 device instances expanded from `locations.csv`), `catalog.csv` (16 items at the band rate actually used), `bom.csv` (aggregated attribution rows, re-opened from the packaged zip). `audit_takeoff.py` runs: 202 unique devices, 14 items.
+**`/filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip`** (opens clean, contains all five named files):
+- `takeoff.csv` — 17 type marks; R1 48, R2 8, R3 7, R4 6, R5 16, R6 4, R7 6, J1 38, P1 7, F1 8, F2 8, F3 2, F4 6, F5 26, F6 0, R8 0, D1 27
+- `locations.csv` — per (sheet, type, bay, condition); per-(sheet,type) totals reconcile exactly with takeoff
+- `bom.csv` — 30 attribution rows + 18 PURCHASE/(STOCK) rows; basket total **$13,278.13**; purchases = required +5% rounded up to whole cartons
+- `register.csv` — 17 rows covering all 23 clause families (C1–C9, E-01…E-22) with document/clause/value/how
+- `basis.md` — conventions with clauses, sheets per type, governing issue (rev 2 + ADD-02), unresolved symbols, condition split, assemblies, carton/spare method
 
-## Checks I ran on the package
+**Check files** in `/tmp/ple-takeoff-5a7ba026c4cfae86/`: `evidence.csv` (445 instance rows), `catalog.csv` (18 band rates), `bom.csv` (reopened from the zip) — `audit_takeoff.py` returns **0 issues**, exit 0. `delivery.path` records the zip's absolute path.
 
-- `takeoff.csv` totals == `locations.csv` per-type totals for all 17 legend marks (202 devices).
-- Every `unit_price` equals the price-list band rate for that item's own **required** quantity, and every purchase quantity == `ceil(required × 1.05 / carton) × carton` — 0 mismatches over 16 items.
-- Basket total `$13,954.15` = sum of attribution extended prices, and equals the figure stated in `basis.md`.
-
-## Independent drawing work (new this run)
-
-I built a symbol-template pipeline (legend E-001 templates extracted at native 6800×4400, FFT match inside each sheet's *scheduled* area — match-line far sides and title-block/legend regions excluded — plus connected-component clustering and per-candidate contact sheets for visual verification):
-
-- E-201 SW: R1 11, R5 4, R6 1, J1 11, P1 1 = 28 (all candidates visually confirmed; no unclassified symbol-like blob left in the area).
-- E-202 SE: R1 10, R4 4, J1 7, P1 1 = 22.
-- E-203 NW: R1 4, R6 1, J1 7, P1 1 = 13.
-- E-204 NE: R1 2, J1 4 = 6 (plan area confirmed empty of further symbols above match line B).
-- E-211: 19 duct detectors (D1) plus ceiling/access-floor detectors distinguishable only by solid vs dashed circle outline.
-- Corroboration found: **R5 = 28** matches the CRAH census on A-101 (CRAH-F01…A04 = 24 plus CRAH-01…04 = 28), and the E-203 per-sheet total agrees with the committed figure.
-
-## Unresolved findings (stated, not guessed at)
-
-1. **Per-sheet distribution differs from the committed `locations.csv` on E-201, E-202 and E-204** (my census 28/22/6 vs committed 42/41/16). Part of the gap is keyed-note devices the committed sheet attributes to those sheets (R5 `<2>`, R7 `<3>`, F1 `<1>`/`<4>`); the residue I could not close is the enlarged-plan series **E-231/232/233**, which I did not finish verifying (multi-view sheet at 1:20, symbols at a different plotted size). Notably E-202 carries **four isolated-ground (R4) triangle symbols** in its scheduled area, while the committed takeoff carries R4 only against E-233. I did **not** change committed quantities, because a partial edit would leave the bill internally inconsistent with counts I have not verified.
-2. **`audit_takeoff.py` reports 30 issues that are label/scope, not quantity**: `evidence.csv` is keyed by device *type mark* (R1…D1) while the packaged BOM is keyed by *catalogue line item* (`DEV-DUP-20`, `BOX-4SQ-15`, …). No item name occurs in both vocabularies, so the per-item join can only report one-sided counts. Box/ring/cover items are shared across several type marks, so no single-device evidence key can reconcile them.
-3. **Wall-condition geometry**: A-102 defines P1 (steel stud/gypsum), P2 (200 mm CMU), P3 (2-hr rated) and the DAMP hatches, but I did not complete the nearest-wall-centreline distance computation for ~200 devices, so the committed per-condition split (E-11) is retained as-is rather than re-derived.
-4. Catalogue carries **no while-in-use hood** and no gasketed wet-location plate; per the brief these are stated in the basis with no BOM line.
-Final audit still needs review: {
-  "unique_devices": 202,
-  "items_observed": 14,
-  "issues": [
-    "ACC-FIRESTOP-PAD: drawing count 0, BOM quantity 31",
-    "ACC-IG-CONDUCTOR: drawing count 0, BOM quantity 2",
-    "APP-BS-120: drawing count 0, BOM quantity 4",
-    "APP-PULL: drawing count 0, BOM quantity 3",
-    "APP-STROBE-120: drawing count 0, BOM quantity 12",
-    "BOX-4SQ-15: drawing count 0, BOM quantity 108",
-    "BOX-FLOOR-2G: drawing count 0, BOM quantity 12",
-    "BOX-MAS-4KO: drawing count 0, BOM quantity 37",
-    "BOX-PULL-12: drawing count 0, BOM quantity 5",
-    "CVR-4SQ-BLANK: drawing count 0, BOM quantity 34",
-    "D1: drawing count 26, BOM quantity 0",
-    "DET-PHOTO: drawing count 0, BOM quantity 6",
-    "DEV-DUP-20: drawing count 0, BOM quantity 47",
-    "DEV-GFCI-20: drawing count 0, BOM quantity 40",
-    "DEV-IG-20: drawing count 0, BOM quantity 2",
-    "F1: drawing count 12, BOM quantity 0",
-    "F2: drawing count 4, BOM quantity 0",
-    "F3: drawing count 3, BOM quantity 0",
-    "F4: drawing count 6, BOM quantity 0",
-    "INS-DUCT-DET: drawing count 0, BOM quantity 26",
-    "J1: drawing count 36, BOM quantity 0",
-    "P1: drawing count 7, BOM quantity 0",
-    "R1: drawing count 47, BOM quantity 0",
-    "R2: drawing count 7, BOM quantity 0",
-    "R3: drawing count 8, BOM quantity 0",
-    "R4: drawing count 2, BOM quantity 0",
-    "R5: drawing count 28, BOM quantity 0",
-    "R6: drawing count 4, BOM quantity 0",
-    "R7: drawing count 12, BOM quantity 0",
-    "RING-1G-58: drawing count 0, BOM quantity 76"
-  ]
-}
+## Key judgments (documented in basis.md)
+- ADD-02 applied at the only rev-2 cloud on E-201: 4 R1 deleted, 2 R2 added at the southernmost positions; match-line gray references excluded.
+- Keyed-note censuses: F1=8 (4 bays/wall on 7200 mm structural grid, A-101), R5 +12 (in-row CRAHs, A-601), R7=6 (PDUs), F2 +4 (egress doors D-01/02/04/05).
+- Enlarged E-231/232/233 devices counted once; the 4 R5 drawn on E-201 kept as sole depiction.
+- Unresolved (no quantity): square-with-diamond symbol at E-232 bay BO9 and E-233 bay BO12.
+- Catalogue gaps stated, no lines invented: no while-in-use hood (DAMP), no quadraplex device (R2 = 2×DEV-DUP-20).
