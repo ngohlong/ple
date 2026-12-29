@@ -2,9 +2,17 @@
 
 Three development tasks supply their drawings as image sheets. Our agent opened them, but the model behind it received no images. It did not report a problem. It wrote its own PNG decoder in Python, scanned for blocks of color, and inferred equipment rows from pixel positions. By keyword count, 359 of its 587 tool calls in these three tasks concerned images. The longest attempt ran for 112 minutes. All three hit the reply limit and ended with empty exports.
 
-Nothing crashed and nothing warned us. The cause of the blindness was one missing setting. Our agent runtime treats any model that it does not recognize as text only. We found the same silent fault three times: for Qwen4, for Gemma 4 and for the Gemini 4 family. After this fix and other changes, the mean local score on the 29 development tasks went from 0.203 to 0.324 with Qwen4-35B-A3B. Each version has one scored result per task.
+Nothing crashed and nothing warned us. The cause of the blindness was one missing setting. Our agent runtime treats any model that it does not recognize as text only. We found the same silent fault three times: for Qwen4, for Gemma 4 and for the Gemini 4 family.
 
-The same default also cut every model reply at 16,384 tokens. Ten baseline tasks had delivered nothing, and all ten had hit that limit. We raised it to 32,768 and made the harness resume a reply that was cut off. Limit hits fell from 29 to 8. Seven of the ten tasks now score, and they account for 55% of the gain. The seven baseline tasks that had opened an image account for 16%. The two groups share two tasks, and we did not test each change alone, so these shares do not prove a cause.
+The same default also cut every model reply at 16,384 tokens. Ten baseline tasks had delivered nothing, and all ten had hit that limit. We raised it to 32,768 and made the harness resume a reply that was cut off.
+
+| Version | Main change | Mean local score, 29 tasks |
+|---|---|---:|
+| Baseline, `5c6520a` | | 0.203 |
+| Version 1, `afedd7b` | Images and longer replies reach the model | 0.324 |
+| Version 2, `9aac2be` | Second opinion and one revision | 0.356 |
+
+All scores use Qwen4-35B-A3B as agent and as judge, with one scored result per task. In version 1, seven of the ten empty tasks scored, and they account for 55% of that gain. We did not test each change alone, so this share does not prove a cause.
 
 **The lesson for agent builders: test what the model receives, not what the agent says it did.**
 
@@ -15,14 +23,57 @@ The same default also cut every model reply at 16,384 tokens. Ten baseline tasks
 The harness builds on the [Pi starter](https://github.com/physical-engineerings-last-exam/submission-template/tree/22c26a93a9e4974b16e4351faab0e860ff9fb24f). The brief selects one of three routes.
 
 - **Drawing takeoffs:** a separate session counts devices first. The main session does not see that count until its own work is checked.
-- **ZIP packages:** writers generate Python scripts. The harness checks the syntax, runs each script and reopens each file. If delivery fails, it packages the completed files.
-- **Other tasks:** one session works directly in the task container.
+- **ZIP packages:** writers generate Python scripts. The harness runs each script, reopens each file, and packages the completed files if delivery fails.
+- **Other tasks:** one main session works directly in the task container.
 
-Python checks file names, archive integrity, arithmetic and agreement between drawings and workbooks. These checks do not call a model.
+Version 2 adds two steps to the last two routes. A fresh session derives findings from the source records before the main session starts, and the main session never sees them. After delivery, a third session compares both answers, returns to the records where they differ, and corrects the files. Python first copies the files that the brief names or that sit in output folders. It restores them if the revision stops early or damages a file. In the full run this guard covered 27 of 28 tasks and rolled back 6 revisions. It missed the witness test package below. Version 2 also corrects the route choice: one passing word had sent two tasks down the takeoff route. Together they rose from 0.168 to 0.414.
+
+## Does a second opinion help?
+
+We wrote the acceptance rule before the trial: 16 short tasks, three runs per version, both versions at the same time on one server.
+
+| Check | Limit | Result |
+|---|---|---:|
+| Mean gain | at least 0.03 | 0.099 |
+| 90% bootstrap interval over tasks | above 0 | 0.030 to 0.178 |
+| Change on three high-scoring tasks | at least -0.05 | +0.129 |
+| Empty deliveries, version 2 against 1 | no more | 0 against 0 |
+
+**The first result was a rejection.** One version 2 run had delivered nothing. Its log showed that the model server had shut down during the run. Our rule repeats a task in both versions after an infrastructure failure. We searched every run for server errors, found four affected pairs, and repeated all four. We chose that search after we had seen the scores. Before the repeats the gain was 0.089.
+
+The full run then gave 0.356. Its whole gain comes from the 16 trial tasks, which rose from 0.447 to 0.508. The other 13 went from 0.172 to 0.169. The drawing takeoff fell by 0.157 although its route skips the new steps, which shows how much single runs vary.
+
+The first round was cut when our session ended. Ten task pairs ran again in both versions, after we had seen partial scores.
+
+**Where it helped.** The solar supplemental review rose from a trial mean of 0.25 to 0.89, high in all three runs. This one task supplies 40% of the trial gain. Without it the gain is 0.063. A bond estimate scored 1.0 in the full run, but its trial mean moved only from 0.39 to 0.41, so that score was a lucky run.
+
+**Where it hurt.** The solar witness test package fell from 0.955 to 0.343, and it also fell in the trial. A note in the project wiki says that one school received a different inverter from the one on its checklist. Version 1 found the note. In version 2, the logs show no session that found it. The sessions used the checklist, and the package cleared an inverter that is not installed. **Two readers who miss the same record will agree.**
+
+## What the grader found and the agent did not
+
+![Outcomes of the 29 development tasks](figures/03-coverage.png)
+
+| Outcome on 29 tasks | Baseline | Version 1 | Version 2 |
+|---|---:|---:|---:|
+| Positive score | 16 | 25 | 26 |
+| Zero, files delivered | 3 | 3 | 3 |
+| Zero, nothing delivered | 10 | 1 | 0 |
+
+The last three zeros all ended with a message that claimed success.
+
+**Two routing models, two unit errors.** The brief asks for millimetre units, with placement translations in metres. One script creates the millimetre unit but never attaches it to the project. The grader measured 233 km of routes against a reference of 261 m. The other script declares millimetres and writes every dimension in metres. The grader measured 0.22 m against 191 m. Version 1 made the same error on that task, and the revision did not catch it. Both messages say that all checks pass.
+
+**A site model that arrived.** Version 1 spent 238 million tokens on a data center campus and never replaced the supplied template. Version 2 delivered a model for 14 million tokens. Its closing message reports that over 100 of its own checks pass. The grader found a road that crosses a noise berm.
+
+**A check that the agent writes itself can repeat the agent's error.**
+
+**Silence about missing input.** In the baseline, the agent made 12 image reads across seven tasks, and none reached the model. Our logs contain no message in which it said that it could not see an image.
+
+**A setting that did nothing.** We lowered reasoning effort to speed up early delivery. Captured requests later showed that three effort levels produced identical requests for our local model.
 
 ## One package against an engineer's review
 
-The cooling tower task asks for eight files that replace three rooftop plants. An early version delivered all eight in 30 minutes and scored 0.136. That package is in the repository history at the harness commit below. We compared its laboratory plant with the order in which an engineer would normally check it.
+The cooling tower task asks for eight files that replace three rooftop plants. An early version delivered all eight in 30 minutes and scored 0.136. That package is in the repository history at commit `afedd7b`. We compared its laboratory plant with the order in which an engineer would normally check it.
 
 | Engineer's check | What the agent delivered |
 |---|---|
@@ -32,89 +83,49 @@ The cooling tower task asks for eight files that replace three rooftop plants. A
 | Recompute the annual total | Reported makeup 3,600 kgal. Its own 180 scenarios sum to 8,197 kgal |
 | Compare peak demand with spare capacity, which the brief sets as its limit | 793.5 kW against 500 kW, on the same sheet |
 
-Wet-bulb temperature limits how cold a tower can make its water. A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.**
-
-The agent handled structure well: required sheets, required columns, 180 scenarios. It never stopped at a number that should have ended the design. This is our reading of the files, not a licensed review.
-
-## What failed, and what did not help
-
-![Outcomes of the 29 development tasks](figures/03-coverage.png)
-
-| Outcome on 29 tasks | Baseline | Now |
-|---|---:|---:|
-| Positive score | 16 | 25 |
-| Zero, files delivered | 3 | 3 |
-| Zero, nothing delivered | 10 | 1 |
-
-Against the baseline, 18 tasks improved, 7 fell and 4 stayed at 0. The largest fall was 0.256. Two tasks supplied 39% of the total gain.
-
-**Six hours without a first draft.** The one empty result is a site model for a data center campus. The agent made 1,729 model requests and used 238 million tokens, 37% of the run. It moved buildings around a plan until the time limit. The IFC file that it had to fill was still the supplied template. Its last message was "Let me run the final comprehensive verification".
-
-**Silence about missing input.** In the baseline, the agent made 12 image reads across seven tasks, and none reached the model. Our logs contain no message in which it said that it could not see an image. Gemma, when blind, opened one drawing three times, searched the PNG file for text, and delivered an empty template that it called "structurally sound".
-
-**Sight was not enough.** With images working, Gemma copied three service cross-sections from a drawing schedule exactly: 683 × 127, 128 × 147 and 114 mm. In that same unfinished run it laid out a 27-metre hall on a 60-metre grid. In the full run it scored 0 on this task. The brief names a validation command to run before submission. The agent did not run it, claimed a clash-free model, and the grader found 214 schema violations.
-
-**A setting that did nothing.** We lowered reasoning effort to speed up early delivery. Captured requests later showed that three effort levels produced identical requests for our local model.
-
-**A check that was too late.** Our package review waited for all eight files. In one run three drawings were missing, so the review never ran, although the finished workbooks already described a year of 9,989 hours.
-
-**The failures that survived the fixes.** With images, Qwen4 still scored 0 on both routing tasks, and both final messages claimed success.
-
-- *It explained the error away.* The validator told the agent that its model used an abstract entity. The agent wrote "This is a known IFC4 quirk", ran the validator again, saw the same message, and reported "Valid IFC4". The grader rejected the file with 343 violations, starting with that entity.
-- *Its check shared its mistake.* The second model declares millimetres but stores metres, so the hall is 1,000 times too small. The agent's own checker multiplied by 1,000 again, and its report says "All gates pass". The grader measured 98 mm of routes. The reference length is 191 m.
-
-**A check that the agent writes itself can repeat the agent's error.**
+A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.** This is our reading of the files, not a licensed review.
 
 ## Two models, one harness
 
-Both models ran the same commit, dataset revision and time limits on self-hosted servers. Qwen4 judged both.
+Qwen4 and Gemma 4 26B both ran version 1 with the same dataset and time limits. Qwen4 judged both. We did not run Gemma on version 2.
 
-| Metric | Qwen4-35B-A3B | Gemma 4 26B |
+| Metric, version 1 | Qwen4-35B-A3B | Gemma 4 26B |
 |---|---:|---:|
-| Tasks measured | 29 | 29 |
 | Mean score | 0.324 | 0.065 |
 | Positive | 25 | 20 |
 | Zero, files delivered | 3 | 9 |
 | Zero, nothing delivered | 1 | 0 |
-| Median tokens per task | 4.6 million | 2.7 million |
 | Total tokens | 651 million | 129 million |
 
-Gemma always delivered something. Its problem was the content.
+Gemma always delivered something. Its problem was the content. In the solar supplemental review, the procedure requires the lowest daytime load over twelve complete months. Qwen4 found 2,400 kW and sent the project to a study. Gemma took 4,071 kW from the most recent days only and let the project proceed. Those are opposite decisions on the same records. This compares single runs: in our later trial, Qwen4 on version 1 averaged only 0.25 on this task.
 
-**Solar supplemental review (0.909 against 0.013).** The procedure requires the lowest daytime load over twelve complete months. Qwen4 found 2,400 kW, passed that one screen, and marked the other four inconclusive because the records were missing. It sent the project to a study agreement. Gemma took 4,071 kW from the most recent days only, checked one screen of five, and let the project proceed. Those are opposite decisions on the same records.
-
-**Fill compaction (0.417 against 0.111).** Both models rejected the fill, and both noticed that the laboratory had used the wrong test standard. Only Qwen4 noticed that the fill came from a stockpile with no laboratory reference of its own. It then judged the fill against the other source's reference anyway and marked two of four locations as passed. Gemma called that reference the governing one. **A correct verdict can hide a missing reason.**
-
-Gemma ran as a 4-bit version on a different GPU. Differences therefore mix model, quantization and hardware, and we do not compare run times. Qwen4 may also favor its own outputs as a judge.
+Gemma ran as a 4-bit version on a different GPU. Qwen4 may also favor its own outputs as a judge.
 
 ## Where the compute went
 
 ![Score against tokens per task, and score retained at each token budget](figures/02-compute.png)
 
-Fifteen tasks used at most 5 million tokens each. They earned 72% of the summed score with 4% of all tokens. The seven tasks above 30 million tokens used 76% of all tokens and earned 6%. A budget of 27.8 million tokens per task keeps 91% of the score.
-
-This is a retrospective split. It does not show what a hard limit would have scored. The four tasks at zero used 55% of all tokens. If they only reached the 0.375 average of the other 25, the mean would rise from 0.324 to 0.375. The larger reserve is in tasks that already score: 22 of the 25 are at or below 0.52.
+The second opinion is not free. The median task went from 4.6 to 12.7 million tokens, and the total from 651 to 738 million. Nine tasks used at most 5 million tokens each. They earned 50% of the summed score with 3% of all tokens. The twelve tasks above 30 million tokens used 84% of all tokens and earned 22%. A budget of 43.4 million tokens per task keeps 92% of the score. This is a retrospective split. It does not show what a hard limit would have scored.
 
 ## What produced these artifacts
 
 | Item | Value |
 |---|---|
-| Harness commit of the artifacts | `afedd7be7fefb1d42c9aa1eb0c1b3ee52fd4d439` |
-| Generating model | Qwen4-35B-A3B, self-hosted with vLLM |
-| Local judge | Qwen4-35B-A3B, self-hosted |
+| Harness commit of the artifacts | `9aac2bef42d4a1d6a8f9e1f3d6836249c5457453` |
+| Generating model and local judge | Qwen4-35B-A3B, self-hosted with vLLM |
 | Dataset revision | `cff3e546` |
 | Declared Stage 2 model | `google-cloud/claude-opus-5-5` |
 
-Local runs changed only `submission.yaml`, to point at the self-hosted model. The manifest therefore names a local commit, `4b6040d`. The baseline is commit `5c6520a`. We changed author details in the history after the runs. This changed commit numbers but no files. Six baseline tasks and six Gemma tasks come from a later attempt, because their environments had failed to build before the model started.
+Local runs changed only `submission.yaml`, to point at the self-hosted model. The manifest therefore names a local commit, `bb61b2f`. One routing task lost a server connection and ran again under our rule. It scored 0 both times.
 
-As a check, we graded the exported files again in fresh containers with the same judge. The mean was 0.317, and no scoring task dropped to 0. Seven tasks changed, by up to 0.195, although their files did not. The judge itself therefore adds noise.
+As a check, we graded the exported files again in fresh containers with the same judge. The model server stopped twice, so this covers 19 of the 29 tasks. Three of the 19 changed, by at most 0.058, and their mean moved by less than 0.001. The other ten have no second grading. They include the two largest gains.
 
-We reran two Qwen4 tasks once on the same commit, under a rule that we wrote down before the reruns. A server outage had cut off `data-center-site-model`, which scored 0 both times. Other jobs had slowed the server during `heat-rejection-life-cycle-cost`, which went from 0 to 0.221. The runner flagged only the first; the second was our decision. Without the reruns the mean is 0.316.
+In version 1 we reran two tasks after server problems; without those reruns its mean is 0.316. Some baseline and Gemma tasks come from a later attempt, because their environments had failed to build.
 
-The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows a different generating model when the writeup documents it. We have no measured run of the declared model. We tested its request format offline only. The manifest names Qwen4, and no local score here describes the declared model.
+The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows a different generating model when the writeup documents it. We have no measured run of the declared model. No local score here describes it.
 
 ## What we would do next
 
-Require a valid first version of each file early, and improve it from there. Run every check that a brief names before the agent may finish. Test physical plausibility as soon as one workbook exists. And start each run with one image that the model must describe correctly.
+Make the second reader open different records, not only reach its own answer. Measure each delivered model in real units before the agent may finish. Start each run with one image that the model must describe correctly.
 
 *Writeup and figures licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
