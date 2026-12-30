@@ -12,7 +12,7 @@ The same default also cut every model reply at 16,384 tokens. Ten baseline tasks
 | Version 1, `afedd7b` | Images and longer replies reach the model | 0.324 |
 | Version 2, `9aac2be` | Second opinion and one revision | 0.356 |
 
-All scores use Qwen4-35B-A3B as agent and as judge, with one scored result per task. In version 1, seven of the ten empty tasks scored, and they account for 55% of that gain. We did not test each change alone, so this share does not prove a cause.
+All scores use Qwen4-35B-A3B as agent and as judge, with one scored result per task. In version 1, seven of the ten empty tasks scored, and they account for 55% of that gain. We did not test each change alone, so this share does not prove a cause. The three drawing tasks in the story above supply only 5% of that gain.
 
 **The lesson for agent builders: test what the model receives, not what the agent says it did.**
 
@@ -26,7 +26,7 @@ The harness builds on the [Pi starter](https://github.com/physical-engineerings-
 - **ZIP packages:** writers generate Python scripts. The harness runs each script, reopens each file, and packages the completed files if delivery fails.
 - **Other tasks:** one main session works directly in the task container.
 
-Version 2 adds two steps to the last two routes. A fresh session derives findings from the source records before the main session starts, and the main session never sees them. After delivery, a third session compares both answers, returns to the records where they differ, and corrects the files. Python first copies the files that the brief names or that sit in output folders. It restores them if the revision stops early or damages a file. In the full run this guard covered 27 of 28 tasks and rolled back 6 revisions. It missed the witness test package below. Version 2 also corrects the route choice: one passing word had sent two tasks down the takeoff route. Together they rose from 0.168 to 0.414.
+Version 2 adds two steps to the last two routes. A fresh session derives findings from the source records before the main session starts, and the main session never sees them. After delivery, a third session compares both answers, returns to the records where they differ, and corrects the files. Python first copies the files that the brief names or that sit in output folders. It restores them if the revision stops early or damages a file. In the full run this guard covered 27 of 28 tasks and rolled back 6 revisions, 5 of them after a timeout. It missed the witness test package below. Version 2 also corrects the route choice: one passing word had sent two tasks down the takeoff route. Their summed score rose from 0.17 to 0.41, a quarter of the run's net gain. The other 11 tasks outside the trial fell from a mean of 0.19 to 0.16.
 
 ## Does a second opinion help?
 
@@ -43,7 +43,7 @@ We wrote the acceptance rule before the trial: 16 short tasks, three runs per ve
 
 The full run then gave 0.356. Its whole gain comes from the 16 trial tasks, which rose from 0.447 to 0.508. The other 13 went from 0.172 to 0.169. The drawing takeoff fell by 0.157 although its route skips the new steps, which shows how much single runs vary.
 
-The first round was cut when our session ended. Ten task pairs ran again in both versions, after we had seen partial scores.
+Our session cut the first round, so ten pairs ran again after we had seen partial scores.
 
 **Where it helped.** The solar supplemental review rose from a trial mean of 0.25 to 0.89, high in all three runs. This one task supplies 40% of the trial gain. Without it the gain is 0.063. A bond estimate scored 1.0 in the full run, but its trial mean moved only from 0.39 to 0.41, so that score was a lucky run.
 
@@ -51,7 +51,7 @@ The first round was cut when our session ended. Ten task pairs ran again in both
 
 ## What the grader found and the agent did not
 
-![Outcomes of the 29 development tasks](figures/03-coverage.png)
+![Failure breakdown on the 29 development tasks](figures/03-coverage.png)
 
 | Outcome on 29 tasks | Baseline | Version 1 | Version 2 |
 |---|---:|---:|---:|
@@ -63,13 +63,9 @@ The last three zeros all ended with a message that claimed success.
 
 **Two routing models, two unit errors.** The brief asks for millimetre units, with placement translations in metres. One script creates the millimetre unit but never attaches it to the project. The grader measured 233 km of routes against a reference of 261 m. The other script declares millimetres and writes every dimension in metres. The grader measured 0.22 m against 191 m. Version 1 made the same error on that task, and the revision did not catch it. Both messages say that all checks pass.
 
-**A site model that arrived.** Version 1 spent 238 million tokens on a data center campus and never replaced the supplied template. Version 2 delivered a model for 14 million tokens. Its closing message reports that over 100 of its own checks pass. The grader found a road that crosses a noise berm.
+**A site model that arrived.** Version 1 spent 238 million tokens on a data center campus and never replaced the supplied template. Version 2 delivered a model for 14 million tokens. Its closing message reports that over 100 of its own checks pass. It still scored zero: the grader found a road that crosses a noise berm.
 
 **A check that the agent writes itself can repeat the agent's error.**
-
-**Silence about missing input.** In the baseline, the agent made 12 image reads across seven tasks, and none reached the model. Our logs contain no message in which it said that it could not see an image.
-
-**A setting that did nothing.** We lowered reasoning effort to speed up early delivery. Captured requests later showed that three effort levels produced identical requests for our local model.
 
 ## One package against an engineer's review
 
@@ -83,7 +79,7 @@ The cooling tower task asks for eight files that replace three rooftop plants. A
 | Recompute the annual total | Reported makeup 3,600 kgal. Its own 180 scenarios sum to 8,197 kgal |
 | Compare peak demand with spare capacity, which the brief sets as its limit | 793.5 kW against 500 kW, on the same sheet |
 
-A tower cools mainly by evaporation, and drift is the small spray that escapes. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.** This is our reading of the files, not a licensed review.
+A tower cools mainly by evaporation; drift is only escaping spray. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.** This is our reading of the files, not a licensed review.
 
 ## Two models, one harness
 
@@ -105,7 +101,9 @@ Gemma ran as a 4-bit version on a different GPU. Qwen4 may also favor its own ou
 
 ![Score against tokens per task, and score retained at each token budget](figures/02-compute.png)
 
-The second opinion is not free. The median task went from 4.6 to 12.7 million tokens, and the total from 651 to 738 million. Nine tasks used at most 5 million tokens each. They earned 50% of the summed score with 3% of all tokens. The twelve tasks above 30 million tokens used 84% of all tokens and earned 22%. A budget of 43.4 million tokens per task keeps 92% of the score. This is a retrospective split. It does not show what a hard limit would have scored.
+The second opinion is not free. The median task went from 4.6 to 12.7 million tokens, and the total from 651 to 738 million. Nine tasks used at most 5 million tokens each. They earned 50% of the summed score with 3% of all tokens. The twelve tasks above 30 million tokens used 84% of all tokens and earned 22%. A budget of 43.4 million tokens per task keeps 92% of the score. The curve also has a long plateau: 13 million keeps 76% and 36 million keeps only 78%. This is a retrospective split. It does not show what a hard limit would have scored.
+
+In the trial, one run of a task used on average 3.4 million tokens in version 1 and 9.9 million in version 2, for a gain of 0.099. For headroom, the best of our three runs on each task averages 0.407. That picks winners after the fact, so it is a ceiling for these runs, not a forecast.
 
 ## What produced these artifacts
 
@@ -118,9 +116,9 @@ The second opinion is not free. The median task went from 4.6 to 12.7 million to
 
 Local runs changed only `submission.yaml`, to point at the self-hosted model. The manifest therefore names a local commit, `bb61b2f`. One routing task lost a server connection and ran again under our rule. It scored 0 both times.
 
-As a check, we graded the exported files again in fresh containers with the same judge. The model server stopped twice, so this covers 19 of the 29 tasks. Three of the 19 changed, by at most 0.058, and their mean moved by less than 0.001. The other ten have no second grading. They include the two largest gains.
+A second grading of version 2 covers 19 tasks, because the model server stopped twice. Three changed, by at most 0.058. The ten ungraded tasks include the two largest gains.
 
-In version 1 we reran two tasks after server problems; without those reruns its mean is 0.316. Some baseline and Gemma tasks come from a later attempt, because their environments had failed to build.
+In version 1 we reran two tasks after server problems; without those reruns its mean is 0.316. A second grading of version 1 gave 0.317 and moved one task from 0.22 to 0.02. Some baseline and Gemma tasks come from a later attempt, because their environments had failed to build.
 
 The [organizers' FAQ](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) allows a different generating model when the writeup documents it. We have no measured run of the declared model. No local score here describes it.
 
