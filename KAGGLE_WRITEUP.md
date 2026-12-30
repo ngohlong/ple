@@ -26,7 +26,7 @@ The harness builds on the [Pi starter](https://github.com/physical-engineerings-
 - **ZIP packages:** writers generate Python scripts. The harness runs each script, reopens each file, and packages the completed files if delivery fails.
 - **Other tasks:** one main session works directly in the task container.
 
-Version 2 adds two steps to the last two routes. A fresh session derives findings from the source records before the main session starts, and the main session never sees them. After delivery, a third session compares both answers, returns to the records where they differ, and corrects the files. A guard restores the first files if the revision stops early or damages one. It covered 27 of 28 tasks and rolled back 6 revisions, 5 after a timeout. Version 2 also corrects the route choice: one passing word had sent two tasks down the takeoff route. Both rerouted tasks had their revision rolled back, so their gain comes from the route.
+Version 2 adds two steps to the last two routes. A fresh session derives findings from the source records before the main session starts, and the main session never sees them. After delivery, a third session compares both answers, returns to the records where they differ, and corrects the files. A guard restores the first files if the revision stops early or damages one. It covered 27 of 28 tasks and rolled back 6 revisions, 5 after a timeout. Version 2 also corrects the route choice: one passing word had sent two tasks down the takeoff route. Both rerouted tasks had their revision rolled back, so the revision cannot explain their gain.
 
 ## Does a second opinion help?
 
@@ -81,7 +81,7 @@ The cooling tower task asks for eight files that replace three rooftop plants. A
 | Recompute the annual total | Reported makeup 3,600 kgal. Its own 180 scenarios sum to 8,197 kgal |
 | Compare peak demand with spare capacity, which the brief sets as its limit | 793.5 kW against 500 kW, on the same sheet |
 
-Like an engineer, the agent read the standards, drawings, submittals and airport weather. At step 190 of 237, its script printed the three water terms. It never reopened the workbooks, ran out of time, and the harness packaged the files.
+Like an engineer, the agent read the standards, drawings, submittals and airport weather. Its first pass ran out of time with no package. In the recovery pass, at step 190 of 237, its script printed the three water terms. It packaged the files at once. It later searched the manual for evaporation, but never compared that with its totals.
 
 A tower cools mainly by evaporation; drift is only escaping spray. The agent reversed their scale, yet the three water terms add up to its reported makeup. **A sum check passes. A check of physical plausibility does not.** This is our reading of the files, not a licensed review.
 
@@ -118,7 +118,7 @@ In the trial, one run of a task used on average 3.4 million tokens in version 1 
 | Dataset revision | `cff3e546` |
 | Declared Stage 2 model | `google-cloud/claude-opus-5-5` |
 
-Local runs changed only `submission.yaml`, so the manifest names local commit `bb61b2f`.
+Local runs changed only `submission.yaml`, so the manifest names local commit `bb61b2f`. One routing task lost a server connection and ran again under our rule. It scored 0 both times.
 
 A second grading of version 2 covers 19 tasks, because the model server stopped twice. Three changed, by at most 0.058. The ten tasks not regraded include the two largest gains.
 
